@@ -402,10 +402,10 @@ export const ANCHORS: Array<[string, number]> = [
   ['flash', 0.72],
   ['film', 0.5],
   ['atoll', 0.5],
-  ['pillars', 0.1],
-  ['pillars', 0.38],
-  ['pillars', 0.64],
-  ['pillars', 0.9],
+  ['pillars', 0.5],
+  ['energy', 0.5],
+  ['rails', 0.5],
+  ['foundation', 0.5],
   ['updates', 0.75],
 ];
 

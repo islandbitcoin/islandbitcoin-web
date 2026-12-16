@@ -1,11 +1,25 @@
 import * as THREE from 'three';
-import { NOISE, SKY, SKY_UNIFORMS } from './glsl';
+import { SKY_VERT, skyFragment } from './glsl';
 import { KEYS, PRE_DAWN, mixSampled, sample, sampleKey, type Sampled } from './timeline';
 import { createIsland } from './island';
 import { createOcean } from './ocean';
 import { createBeacons, createLightning, createRain, createSats } from './effects';
 import { createStack } from './stack';
-import { Post } from './post';
+import { Post, type PostParams } from './post';
+import { createPanyard } from './sets/panyard';
+import { createSolar } from './sets/solar';
+import { createUndersea } from './sets/undersea';
+import { createCascade } from './sets/cascade';
+import type { FilmSet, SetLook, SetQuality } from './sets/kit';
+
+// The four pillars are their own worlds. Each builder makes one set; the film renders it in
+// place of the island while its pillar is on screen and opens one world into the next.
+const SET_BUILDERS: Array<(r: THREE.WebGLRenderer, q: SetQuality) => FilmSet> = [createPanyard, createSolar, createUndersea, createCascade];
+const FIRST_SET_KEY = 7;
+const SET_EDGES = [6.5, 7.5, 8.5, 9.5, 10.5];
+const BLEND = 0.085;
+const ISLAND = -1;
+const NONE = -2;
 
 export interface FrameInfo {
   clock: number;
@@ -76,6 +90,8 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
   });
   renderer.setClearColor(0x000000, 1);
   renderer.toneMapping = THREE.NoToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 7000);
@@ -101,41 +117,9 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     uFlashDir: { value: new THREE.Vector3(0, 1, 0) },
     uSea: { value: new THREE.Color() },
   };
-  const skyFrag = (mode: 'dome' | 'env' | 'occ') => /* glsl */ `
-    #define FBM_OCTAVES ${quality.octaves}
-    ${SKY_UNIFORMS}
-    ${NOISE}
-    ${SKY}
-    varying vec3 vDir;
-    void main() {
-      vec3 d = normalize(vDir);
-      ${
-        mode === 'occ'
-          ? `if (d.y < 0.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-             float mu = dot(d, uSunDir);
-             float disk = smoothstep(uSunSize - 0.0006, uSunSize + 0.0002, mu);
-             float glow = pow(max(mu, 0.0), 260.0) * 0.5;
-             vec4 cl = cloudLayer(d);
-             gl_FragColor = vec4(uSunColor * (disk * 2.6 + glow) * (1.0 - cl.a * 0.94) * smoothstep(0.0, 0.01, d.y), 1.0);`
-          : mode === 'env'
-            ? `vec3 c = skyColor(d, 0.0);
-               // A soft studio band that only reflections see: the gold always has light to show.
-               float band = exp(-pow((d.y - 0.16) / 0.24, 2.0)) + 0.35 * smoothstep(-0.1, 0.7, d.y);
-               vec3 warm = mix(vec3(1.0, 0.93, 0.82), normalize(uSunColor + 1e-3) * 1.6, 0.5);
-               c += warm * band * uEnvLift;
-               gl_FragColor = vec4(clamp(c, 0.0, 400.0), 1.0);`
-            : `gl_FragColor = vec4(clamp(skyColor(d, 1.0), 0.0, 400.0), 1.0);`
-      }
-    }`;
-  const skyVert = /* glsl */ `
-    varying vec3 vDir;
-    void main() {
-      vDir = position;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }`;
   const domeGeo = new THREE.SphereGeometry(3000, 64, 32);
   const domeMat = (mode: 'dome' | 'env' | 'occ') =>
-    new THREE.ShaderMaterial({ uniforms: sky, vertexShader: skyVert, fragmentShader: skyFrag(mode), side: THREE.BackSide, depthWrite: false });
+    new THREE.ShaderMaterial({ uniforms: sky, vertexShader: SKY_VERT, fragmentShader: skyFragment(mode, quality.octaves), side: THREE.BackSide, depthWrite: false });
   const dome = new THREE.Mesh(domeGeo, domeMat('dome'));
   dome.renderOrder = -10;
   dome.frustumCulled = false;
@@ -184,6 +168,17 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
   occScene.add(occDome, island.occluder);
 
   const post = new Post(renderer, quality.msaa, quality.raySamples);
+  const setQuality: SetQuality = { tier: quality.tier, octaves: quality.octaves, reflections: quality.reflections, reflScale: quality.reflScale, envSize: quality.envSize };
+  const sets: Array<FilmSet | null> = SET_BUILDERS.map(() => null);
+  function getSet(i: number) {
+    let set = sets[i];
+    if (!set) {
+      set = SET_BUILDERS[i](renderer, setQuality);
+      set.resize?.(width, height);
+      sets[i] = set;
+    }
+    return set;
+  }
 
   // ---- sizing
   let renderScale = 1;
@@ -200,6 +195,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     post.setSize(width, height);
     reflRT.setSize(Math.ceil(width * quality.reflScale), Math.ceil(height * quality.reflScale));
     camera.aspect = w / h;
+    sets.forEach((set) => set?.resize?.(width, height));
   }
   resize();
 
@@ -391,6 +387,139 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     (sky.uFlashDir.value as THREE.Vector3).copy(lightning.flashDir);
     ocean.uniforms.uShock.value.copy(lightning.shock);
     apply(s, dt);
+
+    // Which worlds are on screen: the island, a pillar set, or one opening into the next.
+    const L = layersAt(c);
+    const exposureK = 0.15 + 0.85 * curtain;
+    let info = { clock: s.clock, name: s.name };
+    if (L.b === NONE && L.a === ISLAND) {
+      post.finish(renderIsland(s, exposureK));
+    } else if (L.b === NONE) {
+      const look = renderSet(L.a, dt);
+      post.resolve(0, dofOf(L.a, look));
+      post.finish(lookParams(look, exposureK), post.slots[0].texture);
+      info = { clock: -1, name: sets[L.a]!.name };
+    } else {
+      let pa: PostParams;
+      let pb: PostParams;
+      let hand: [number, number] = [0.5, 0.5];
+      let handColor: [number, number, number] = [1, 0.7, 0.35];
+      if (L.a === ISLAND) {
+        pa = renderIsland(s, exposureK);
+        post.resolve(0, null);
+      } else {
+        const look = renderSet(L.a, dt);
+        post.resolve(0, dofOf(L.a, look));
+        pa = lookParams(look, exposureK);
+        hand = look.hand;
+        handColor = look.handColor;
+      }
+      if (L.b === ISLAND) {
+        pb = renderIsland(s, exposureK);
+        post.resolve(1, null);
+      } else {
+        const look = renderSet(L.b, dt);
+        post.resolve(1, dofOf(L.b, look));
+        pb = lookParams(look, exposureK);
+        if (L.a === ISLAND) handColor = look.handColor;
+      }
+      mixHand.set(hand[0], hand[1]);
+      mixColor.setRGB(...handColor);
+      post.mix(L.m, mixHand, 1, mixColor);
+      post.finish(blendParams(pa, pb, L.m));
+      const main = L.m < 0.5 ? L.a : L.b;
+      if (main !== ISLAND) info = { clock: -1, name: sets[main]!.name };
+    }
+
+    // Callouts for the glass stack
+    if (s.stack > 0.02 && L.a === ISLAND && L.b === NONE) {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      const sides = w / h < 0.9 ? [-1, 1, -1, 1] : [1, 1, 1, 1];
+      stack.anchors(anchors, camera, sides);
+      anchors.forEach((a, i) => {
+        tmpV.copy(a).project(camera);
+        callouts[i].x = (tmpV.x * 0.5 + 0.5) * w;
+        callouts[i].y = (-tmpV.y * 0.5 + 0.5) * h;
+        callouts[i].on = s.stack * s.explode;
+        callouts[i].side = sides[i];
+      });
+    } else callouts.forEach((co) => (co.on = 0));
+    opts.onFrame?.({ clock: info.clock, name: info.name, callouts });
+  }
+
+  const mixHand = new THREE.Vector2(0.5, 0.5);
+  const mixColor = new THREE.Color();
+
+  function layersAt(v: number): { a: number; b: number; m: number } {
+    const ready = (i: number) => i < 0 || !!sets[i] || v > 5.6;
+    for (let k = 0; k < SET_EDGES.length; k++) {
+      const x = SET_EDGES[k];
+      if (Math.abs(v - x) < BLEND) {
+        const a = k === 0 ? ISLAND : k - 1;
+        const b = k === SET_EDGES.length - 1 ? ISLAND : k;
+        const t = (v - (x - BLEND)) / (2 * BLEND);
+        if (!ready(a) || !ready(b)) break;
+        return { a, b, m: t * t * (3 - 2 * t) };
+      }
+    }
+    if (v < SET_EDGES[0] || v > SET_EDGES[SET_EDGES.length - 1]) return { a: ISLAND, b: NONE, m: 0 };
+    const i = Math.min(SET_BUILDERS.length - 1, Math.floor(v - SET_EDGES[0]));
+    return ready(i) ? { a: i, b: NONE, m: 0 } : { a: ISLAND, b: NONE, m: 0 };
+  }
+
+  function renderSet(i: number, dt: number): SetLook {
+    const set = getSet(i);
+    const look = set.update(c - (FIRST_SET_KEY + i), time, dt, camera.aspect);
+    set.prepare?.(renderer);
+    renderer.setRenderTarget(post.hdr);
+    renderer.setClearColor(0x000000, 1);
+    renderer.clear();
+    renderer.render(set.scene, set.camera);
+    return look;
+  }
+
+  function dofOf(i: number, look: SetLook) {
+    const cam = sets[i]!.camera;
+    return { focus: look.focus, aperture: look.aperture, near: cam.near, far: cam.far };
+  }
+
+  const blackSun = new THREE.Vector2(0.5, 0.5);
+  function lookParams(look: SetLook, exposureK: number): PostParams {
+    return {
+      bloom: look.bloom,
+      rays: 0,
+      raysColor,
+      sunScreen: blackSun,
+      sunOnScreen: 0,
+      exposure: look.exposure * exposureK,
+      sat: look.sat,
+      grain: look.grain,
+      letterbox: 0,
+      streak: 0,
+      time,
+      flash: 0,
+    };
+  }
+
+  function blendParams(a: PostParams, b: PostParams, m: number): PostParams {
+    const L = THREE.MathUtils.lerp;
+    return {
+      ...a,
+      bloom: L(a.bloom, b.bloom, m),
+      rays: a.rays * (1 - m) + b.rays * m,
+      sunOnScreen: a.rays > 0 ? a.sunOnScreen : b.sunOnScreen,
+      sunScreen: a.rays > 0 ? a.sunScreen : b.sunScreen,
+      exposure: L(a.exposure, b.exposure, m),
+      sat: L(a.sat, b.sat, m),
+      grain: L(a.grain, b.grain, m),
+      letterbox: L(a.letterbox, b.letterbox, m),
+      streak: a.streak * (1 - m) + b.streak * m,
+    };
+  }
+
+  // The island: environment, mirror, light shafts, then the scene into post.hdr.
+  function renderIsland(s: Sampled, exposureK: number): PostParams {
     updateEnv(time, frameCount === 0);
 
     // Reflection pass
@@ -421,36 +550,20 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     renderer.render(scene, camera);
 
     raysColor.setRGB(...s.sunColor);
-    post.finish({
+    return {
       bloom: s.bloom,
       rays: s.rays,
       raysColor,
       sunScreen,
       sunOnScreen: onScreen,
-      exposure: s.exposure * (0.15 + 0.85 * curtain) * (1 + lightning.flash * s.storm * 0.35),
+      exposure: s.exposure * exposureK * (1 + lightning.flash * s.storm * 0.35),
       sat: s.sat,
       grain: s.grain,
       letterbox: s.letterbox,
       streak: Math.max(s.letterbox * onScreen, lightning.flash * s.storm),
       time,
       flash: lightning.flash,
-    });
-
-    // Callouts for the glass stack
-    if (s.stack > 0.02) {
-      const w = canvas.clientWidth;
-      const h = canvas.clientHeight;
-      const sides = w / h < 0.9 ? [-1, 1, -1, 1] : [1, 1, 1, 1];
-      stack.anchors(anchors, camera, sides);
-      anchors.forEach((a, i) => {
-        tmpV.copy(a).project(camera);
-        callouts[i].x = (tmpV.x * 0.5 + 0.5) * w;
-        callouts[i].y = (-tmpV.y * 0.5 + 0.5) * h;
-        callouts[i].on = s.stack * s.explode;
-        callouts[i].side = sides[i];
-      });
-    } else callouts.forEach((co) => (co.on = 0));
-    opts.onFrame?.({ clock: s.clock, name: s.name, callouts });
+    };
   }
 
   function loop(now: number) {
@@ -511,13 +624,26 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
   last = performance.now();
   raf = requestAnimationFrame(loop);
 
+  // Build and compile the pillar sets in the background, one at a time, before anyone scrolls there.
+  let warm = 0;
+  const warmNext = () => {
+    if (!running || warm >= SET_BUILDERS.length) return;
+    const set = getSet(warm++);
+    set.update(0, time, 0, camera.aspect);
+    renderer
+      .compileAsync(set.scene, set.camera)
+      .catch(() => undefined)
+      .then(() => window.setTimeout(warmNext, 120));
+  };
+  window.setTimeout(warmNext, still ? 0 : 1800);
+
   const onVis = () => {
     last = performance.now();
   };
   document.addEventListener('visibilitychange', onVis);
 
   if (still || location.search.includes('debug')) {
-    (window as unknown as { __film: unknown }).__film = { renderer, scene, camera, lightning, island, ocean, sky, post, stack, beacons, sats, rain, refl, cubeRT, sample, get c() { return c; } };
+    (window as unknown as { __film: unknown }).__film = { renderer, scene, camera, lightning, island, ocean, sky, post, stack, beacons, sats, rain, refl, cubeRT, sample, sets, getSet, get c() { return c; } };
   }
 
   return {
@@ -531,6 +657,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
       cancelAnimationFrame(raf);
       document.removeEventListener('visibilitychange', onVis);
       post.dispose();
+      sets.forEach((set) => set?.dispose());
       reflRT.dispose();
       cubeRT.dispose();
       renderer.dispose();

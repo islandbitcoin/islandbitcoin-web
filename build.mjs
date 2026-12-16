@@ -19,7 +19,6 @@ const PORT = Number(process.env.PORT || 4173);
 
 const PAGES = [
   { src: 'index.html', out: 'index.html', root: './', home: '', entry: 'home' },
-  { src: 'investors.html', out: 'investors/index.html', root: '../', home: '../', entry: 'page' },
   { src: 'privacy.html', out: 'privacy/index.html', root: '../', home: '../', entry: 'page' },
   { src: 'terms.html', out: 'terms/index.html', root: '../', home: '../', entry: 'page' },
   { src: '404.html', out: '404.html', root: '/', home: '/', entry: 'page' },

@@ -64,8 +64,22 @@ export interface PostParams {
   flash: number;
 }
 
+export interface DofParams {
+  focus: number;
+  aperture: number;
+  near: number;
+  far: number;
+}
+
 export class Post {
   hdr: THREE.WebGLRenderTarget;
+  // Resolved full-size buffers for the sets: [A, B] while one world opens into the next.
+  slots: THREE.WebGLRenderTarget[] = [];
+  dofRT: THREE.WebGLRenderTarget;
+  private dofPass: Pass;
+  private resolvePass: Pass;
+  private mixPass: Pass;
+  private maxBlur = 18;
   occlusion: THREE.WebGLRenderTarget;
   rays: THREE.WebGLRenderTarget;
   down: THREE.WebGLRenderTarget[] = [];
@@ -82,6 +96,120 @@ export class Post {
   constructor(private renderer: THREE.WebGLRenderer, private msaa: number, raySamples: number) {
     const geo = triangle();
     this.hdr = rt(1, 1, msaa, true);
+    this.hdr.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
+    this.slots = [rt(1, 1), rt(1, 1)];
+    this.dofRT = rt(1, 1);
+    // Depth of field in one gather pass at half size (after Gustafsson's single-pass bokeh):
+    // samples spiral out by the golden angle, bright points become discs.
+    this.dofPass = new Pass(
+      /* glsl */ `
+      #define FBM_OCTAVES 1
+      ${NOISE}
+      uniform sampler2D tColor;
+      uniform sampler2D tDepth;
+      uniform vec2 uTexel;
+      uniform float uNear;
+      uniform float uFar;
+      uniform float uFocus;
+      uniform float uAperture;
+      uniform float uMaxBlur;
+      uniform float uStep;
+      varying vec2 vUv;
+      float linZ(float d) {
+        float z = d * 2.0 - 1.0;
+        return 2.0 * uNear * uFar / (uFar + uNear - z * (uFar - uNear));
+      }
+      float blurSize(float z) {
+        return clamp(uAperture * abs(1.0 - uFocus / z), 0.0, uMaxBlur);
+      }
+      void main() {
+        float zc = linZ(texture2D(tDepth, vUv).r);
+        float cs = blurSize(zc);
+        vec3 col = texture2D(tColor, vUv).rgb;
+        float tot = 1.0;
+        float ang = hash12(vUv * 1371.3) * 6.2831853;
+        float radius = 1.0;
+        for (int i = 0; i < 72; i++) {
+          if (radius >= uMaxBlur) break;
+          vec2 tc = vUv + vec2(cos(ang), sin(ang)) * uTexel * radius;
+          vec3 sc = min(texture2D(tColor, tc).rgb, vec3(60.0));
+          float sz = linZ(texture2D(tDepth, tc).r);
+          float ss = blurSize(sz);
+          if (sz > zc) ss = clamp(ss, 0.0, cs * 2.0);
+          float m = smoothstep(radius - 0.5, radius + 0.5, ss);
+          col += mix(col / tot, sc, m);
+          tot += 1.0;
+          ang += 2.39996323;
+          radius += uStep / radius;
+        }
+        gl_FragColor = vec4(col / tot, cs);
+      }`,
+      {
+        tColor: { value: null },
+        tDepth: { value: null },
+        uTexel: { value: new THREE.Vector2() },
+        uNear: { value: 0.1 },
+        uFar: { value: 100 },
+        uFocus: { value: 5 },
+        uAperture: { value: 0 },
+        uMaxBlur: { value: 18 },
+        uStep: { value: 2.5 },
+      },
+      geo,
+    );
+    this.resolvePass = new Pass(
+      /* glsl */ `
+      uniform sampler2D tSharp;
+      uniform sampler2D tDof;
+      uniform float uOn;
+      varying vec2 vUv;
+      void main() {
+        vec3 s = texture2D(tSharp, vUv).rgb;
+        vec4 d = texture2D(tDof, vUv);
+        float k = uOn * smoothstep(0.5, 1.8, d.a);
+        gl_FragColor = vec4(mix(s, d.rgb, k), 1.0);
+      }`,
+      { tSharp: { value: null }, tDof: { value: null }, uOn: { value: 0 } },
+      geo,
+    );
+    // One world opens into the next: an iris from a point the two shots share, with a ragged edge.
+    this.mixPass = new Pass(
+      /* glsl */ `
+      #define FBM_OCTAVES 3
+      ${NOISE}
+      uniform sampler2D tA;
+      uniform sampler2D tB;
+      uniform float uMix;
+      uniform vec2 uCenter;
+      uniform float uAspect;
+      uniform float uGlow;
+      uniform vec3 uGlowColor;
+      varying vec2 vUv;
+      void main() {
+        vec3 a = texture2D(tA, vUv).rgb;
+        vec3 b = texture2D(tB, vUv).rgb;
+        vec2 d = (vUv - uCenter) * vec2(max(uAspect, 1.0), max(1.0 / uAspect, 1.0));
+        float r = length(d) / 1.2;
+        float n = (fbm(vUv * vec2(uAspect, 1.0) * 3.0 + uMix * 1.7) - 0.5) * 0.3;
+        float edge = uMix * 1.75;
+        float m = 1.0 - smoothstep(edge - 0.32, edge, r + n);
+        float rim = exp(-pow((r + n - (edge - 0.16)) / 0.09, 2.0)) * (1.0 - smoothstep(0.85, 1.0, uMix)) * smoothstep(0.0, 0.08, uMix);
+        vec3 c = mix(a, b, m);
+        c += uGlowColor * rim * uGlow;
+        c *= 1.0 + uGlow * 0.6 * sin(3.14159 * clamp(uMix, 0.0, 1.0));
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+      {
+        tA: { value: null },
+        tB: { value: null },
+        uMix: { value: 0 },
+        uCenter: { value: new THREE.Vector2(0.5, 0.5) },
+        uAspect: { value: 1 },
+        uGlow: { value: 1 },
+        uGlowColor: { value: new THREE.Color(1, 0.7, 0.35) },
+      },
+      geo,
+    );
     this.occlusion = rt(1, 1);
     this.rays = rt(1, 1);
     for (let i = 0; i < this.levels; i++) {
@@ -258,6 +386,10 @@ export class Post {
     this.w = w;
     this.h = h;
     this.hdr.setSize(w, h);
+    this.slots.forEach((t) => t.setSize(w, h));
+    this.dofRT.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
+    // Bokeh reach scales with the picture: about 2.6% of the width at most.
+    this.maxBlur = Math.max(6, Math.min(30, Math.ceil(w / 2) * 0.026));
     this.occlusion.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
     this.rays.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
     let dw = Math.ceil(w / 2);
@@ -278,11 +410,49 @@ export class Post {
     p.render(this.renderer, this.rays);
   }
 
-  finish(params: PostParams) {
+  // Copy what is in hdr into a slot, with depth of field when the shot asks for it.
+  resolve(slot: 0 | 1, dof: DofParams | null) {
     const r = this.renderer;
+    const on = !!dof && dof.aperture > 0.05;
+    if (on && dof) {
+      const p = this.dofPass;
+      p.u.tColor.value = this.hdr.texture;
+      p.u.tDepth.value = this.hdr.depthTexture;
+      p.u.uTexel.value.set(1 / this.dofRT.width, 1 / this.dofRT.height);
+      p.u.uNear.value = dof.near;
+      p.u.uFar.value = dof.far;
+      p.u.uFocus.value = dof.focus;
+      p.u.uAperture.value = dof.aperture * this.maxBlur;
+      p.u.uMaxBlur.value = this.maxBlur;
+      p.u.uStep.value = (this.maxBlur * this.maxBlur) / (2 * 60);
+      p.render(r, this.dofRT);
+    }
+    const rp = this.resolvePass;
+    rp.u.tSharp.value = this.hdr.texture;
+    rp.u.tDof.value = this.dofRT.texture;
+    rp.u.uOn.value = on ? 1 : 0;
+    rp.render(r, this.slots[slot]);
+  }
+
+  // Blend slot A into slot B through an iris; the result lands in hdr for the usual finish.
+  mix(m: number, center: THREE.Vector2, glow: number, glowColor: THREE.Color) {
+    const p = this.mixPass;
+    p.u.tA.value = this.slots[0].texture;
+    p.u.tB.value = this.slots[1].texture;
+    p.u.uMix.value = m;
+    p.u.uCenter.value.copy(center);
+    p.u.uAspect.value = this.w / this.h;
+    p.u.uGlow.value = glow;
+    p.u.uGlowColor.value.copy(glowColor);
+    p.render(this.renderer, this.hdr);
+  }
+
+  finish(params: PostParams, source?: THREE.Texture) {
+    const r = this.renderer;
+    const src = source ?? this.hdr.texture;
     // bloom
     const pf = this.prefilter;
-    pf.u.tIn.value = this.hdr.texture;
+    pf.u.tIn.value = src;
     pf.u.uTexel.value.set(1 / this.w, 1 / this.h);
     pf.render(r, this.down[0]);
     for (let i = 1; i < this.levels; i++) {
@@ -302,7 +472,7 @@ export class Post {
       low = this.up[i];
     }
     const c = this.composite;
-    c.u.tScene.value = this.hdr.texture;
+    c.u.tScene.value = src;
     c.u.tBloom.value = this.up[0].texture;
     c.u.tStreak.value = this.down[2].texture;
     c.u.tRays.value = this.rays.texture;
@@ -321,6 +491,6 @@ export class Post {
   }
 
   dispose() {
-    [this.hdr, this.occlusion, this.rays, ...this.down, ...this.up].forEach((t) => t.dispose());
+    [this.hdr, this.occlusion, this.rays, this.dofRT, ...this.slots, ...this.down, ...this.up].forEach((t) => t.dispose());
   }
 }

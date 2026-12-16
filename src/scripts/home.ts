@@ -58,7 +58,7 @@ function measure() {
       stuck,
       copy: el.querySelector<HTMLElement>('[data-copy]'),
       win: [a, b] as [number, number],
-      link: document.querySelector<HTMLElement>(`[data-rail] [data-for="${el.id}"]`),
+      link: document.querySelector<HTMLElement>(`[data-rail] [data-for="${el.dataset.railFor || el.id}"]`),
     };
   });
   anchors = ANCHORS.map(([id, local]) => {
@@ -104,16 +104,6 @@ function runCounters(root: HTMLElement) {
   });
 }
 
-// ---- the four pillars, one beat at a time
-const beats = Array.from(document.querySelectorAll<HTMLElement>('[data-beat]'));
-function updateBeats(p: number) {
-  const idx = p < -0.05 ? -1 : Math.min(3, Math.max(0, Math.floor((p + 0.02) / 0.255)));
-  beats.forEach((b, i) => {
-    b.classList.toggle('is-in', i === idx && p < 1.08);
-    b.classList.toggle('is-past', i < idx || p >= 1.08);
-  });
-}
-
 // ---- header clock and chapter
 const clockEl = document.querySelector<HTMLElement>('[data-clock]');
 const ampmEl = document.querySelector<HTMLElement>('[data-ampm]');
@@ -121,6 +111,8 @@ const chapterEl = document.querySelector<HTMLElement>('[data-hud-chapter]');
 let lastMinute = -1;
 let lastName = '';
 function setClock(minutes: number, name: string) {
+  html.classList.toggle('is-world', minutes < 0);
+  if (minutes < 0) minutes = lastMinute < 0 ? 0 : lastMinute;
   const m = Math.round(minutes) % 1440;
   if (m !== lastMinute && clockEl && ampmEl) {
     lastMinute = m;
@@ -136,7 +128,7 @@ function setClock(minutes: number, name: string) {
 }
 // Without the film, keep the clock roughly in step from the keyframe coordinate.
 const CLOCKS = [370, 505, 640, 880, 920, 1085, 1125, 1270, 1305, 1340, 1375, 1419];
-const NAMES = ['Dawn', 'Morning', 'Late morning', 'Storm', 'Storm', 'Sunset', 'Blue hour', 'Night', 'Night', 'Night', 'Night', 'Midnight'];
+const NAMES = ['Dawn', 'Morning', 'Late morning', 'Storm', 'Storm', 'Sunset', 'Blue hour', 'Community', 'Energy and mining', 'Infrastructure', 'Foundation', 'Midnight'];
 
 // ---- Atoll callouts, positioned from the film each frame
 const callouts = Array.from(document.querySelectorAll<HTMLElement>('[data-callout]'));
@@ -166,19 +158,19 @@ function update() {
         if (state === 'in') runCounters(ch.copy);
       }
     }
-    if (ch.id === 'pillars') updateBeats(p);
   }
   if (active && active.id !== current) {
     current = active.id;
     body.dataset.chapter = current;
     stills.forEach((el) => el.classList.toggle('is-on', el.dataset.still === current));
-    chapters.forEach((ch) => ch.link?.classList.toggle('is-active', ch === active));
+    chapters.forEach((ch) => ch.link?.classList.toggle('is-active', ch.link === active.link));
   }
   html.classList.toggle('is-scrolled', y > 60);
   if (!film) {
     const i = Math.min(Math.floor(c), CLOCKS.length - 2);
     const t = c - i;
-    setClock(CLOCKS[i] + (CLOCKS[i + 1] - CLOCKS[i]) * t, NAMES[Math.round(c)] || 'Night');
+    const k = Math.round(c);
+    setClock(k >= 7 && k <= 10 ? -1 : CLOCKS[i] + (CLOCKS[i + 1] - CLOCKS[i]) * t, NAMES[k] || 'Night');
   }
 }
 

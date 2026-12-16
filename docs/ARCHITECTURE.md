@@ -9,7 +9,6 @@
 | Source | Served at |
 | --- | --- |
 | `index.html` | `/` |
-| `investors.html` | `/investors/` |
 | `privacy.html` | `/privacy/` |
 | `terms.html` | `/terms/` |
 | `404.html` | `/404.html` |
@@ -41,9 +40,20 @@ One continuous real-time scene, built with three.js and loaded as its own chunk.
 - `effects.ts`: lightning, rain, the ring of sats and the four beacons.
 - `stack.ts`: the four glass layers of the Atoll chapter.
 - `post.ts`: HDR bloom, light shafts, chromatic aberration, a lens streak, AgX, grain and
-  the letterbox.
+  the letterbox. It also does depth of field (a single-pass bokeh at half resolution, read
+  from the depth of the HDR target) and the iris that blends one world into the next.
+- `sets/`: the four pillars, each its own world with its own scene, camera, light and lens.
+  `panyard.ts` (Community: chrome steelpans in a ring at night), `solar.ts` (Energy and
+  mining: a chrome solar flower on a palm islet at noon), `undersea.ts` (Infrastructure:
+  two cables across a sunlit seabed, a repeater station, a school of fish) and `cascade.ts`
+  (Foundation: glass bowls passing liquid gold in a white studio). `kit.ts` holds what they
+  share: the `FilmSet` contract, shot sampling and framing, the planar mirror, sky and
+  environment helpers, bump and caustic shader code. A set is built the first time it is
+  needed, or in the background once the page is idle.
 - `index.ts`: renderer, quality tiers (`?q=high|medium|low`), adaptive resolution, the
-  environment capture, the render loop and the debug hooks used for stills.
+  environment capture, the render loop and the debug hooks used for stills. Between
+  scroll keys 6.5 and 10.5 it renders the pillar worlds in place of the island; at each
+  edge it renders both sides and irises from the outgoing world's hero.
 
 Quality starts from the device (memory, cores, screen) and steps down while frames run
 slow. Without WebGL 2, with `prefers-reduced-motion`, or with data saver on, the home page

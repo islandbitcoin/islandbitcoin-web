@@ -188,3 +188,37 @@ vec3 encodeSRGB(vec3 c) {
   return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
 }
 `;
+
+// The sky as a dome, as the light the gold and glass reflect (env), or as the sun alone (occ).
+export const skyFragment = (mode: 'dome' | 'env' | 'occ', octaves: number) => /* glsl */ `
+  #define FBM_OCTAVES ${octaves}
+  ${SKY_UNIFORMS}
+  ${NOISE}
+  ${SKY}
+  varying vec3 vDir;
+  void main() {
+    vec3 d = normalize(vDir);
+    ${
+      mode === 'occ'
+        ? `if (d.y < 0.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+           float mu = dot(d, uSunDir);
+           float disk = smoothstep(uSunSize - 0.0006, uSunSize + 0.0002, mu);
+           float glow = pow(max(mu, 0.0), 260.0) * 0.5;
+           vec4 cl = cloudLayer(d);
+           gl_FragColor = vec4(uSunColor * (disk * 2.6 + glow) * (1.0 - cl.a * 0.94) * smoothstep(0.0, 0.01, d.y), 1.0);`
+        : mode === 'env'
+          ? `vec3 c = skyColor(d, 0.0);
+             // A soft studio band that only reflections see: the gold always has light to show.
+             float band = exp(-pow((d.y - 0.16) / 0.24, 2.0)) + 0.35 * smoothstep(-0.1, 0.7, d.y);
+             vec3 warm = mix(vec3(1.0, 0.93, 0.82), normalize(uSunColor + 1e-3) * 1.6, 0.5);
+             c += warm * band * uEnvLift;
+             gl_FragColor = vec4(clamp(c, 0.0, 400.0), 1.0);`
+          : `gl_FragColor = vec4(clamp(skyColor(d, 1.0), 0.0, 400.0), 1.0);`
+    }
+  }`;
+export const SKY_VERT = /* glsl */ `
+  varying vec3 vDir;
+  void main() {
+    vDir = position;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
