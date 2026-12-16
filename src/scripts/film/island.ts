@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { NOISE, SKY, SKY_UNIFORMS } from './glsl';
-import { BUMP, CAUSTIC, PAN_DEPTH, PAN_FIELD, PAN_R } from './sets/kit';
+import { BUMP, CAUSTIC, PAN_DEPTH, PAN_FIELD, PAN_R, PlantGeo, coconutPalm, palmMaterials, plantMaterial, plantTextures, plantUniforms, type PlantMaterial } from './sets/kit';
 
 // The island is the bitcoin logo grown out of the sea. The ₿ is jungle on white sand and its two
 // counters are shallow turquoise lagoons. A ring of red cliffs holds the lagoon, waterfalls pour
@@ -340,6 +340,8 @@ export interface Island {
     sunUp: number;
     morph?: { rise: number; sink: number; drain: number; pan: number; notes: number };
   }): void;
+  /** Opens a clearing in the jungle: trees and palms within r of (x, z) sink by k (0..1). */
+  clearing(x: number, z: number, r: number, k: number): void;
 }
 
 // ---- terrain shading, shared by the ring and the ₿
@@ -448,7 +450,7 @@ const RING_COLOR = /* glsl */ `
   // Green clinging to ledges on the cliff face.
   float moss = smoothstep(0.62, 0.8, vnoise(vec2(ang * 60.0, hh * 6.0)) + nW.y * 0.6) * smoothstep(0.4, 1.2, hh);
   rock = mix(rock, vec3(0.1, 0.24, 0.07), moss * 0.85);
-  vec3 jungle = mix(vec3(0.06, 0.18, 0.05), vec3(0.2, 0.4, 0.1), n1 * 0.6 + n2 * 0.4);
+  vec3 jungle = mix(vec3(0.04, 0.11, 0.03), vec3(0.12, 0.24, 0.06), n1 * 0.6 + n2 * 0.4);
   vec3 sand = mix(vec3(0.96, 0.89, 0.73), vec3(0.88, 0.8, 0.63), n2);
   float isRock = smoothstep(0.4, 0.6, slope + (n2 - 0.5) * 0.22);
   // Under the lagoon the ring's flank is sand.
@@ -467,7 +469,7 @@ const ISLE_COLOR = /* glsl */ `
   float dB = mapD(vWPos.xz);
   float n1 = vnoise(vWPos.xz * 3.1);
   float n2 = vnoise(vWPos.xz * 11.0);
-  vec3 jungle = mix(vec3(0.07, 0.21, 0.06), vec3(0.23, 0.44, 0.12), n1 * 0.7 + n2 * 0.3);
+  vec3 jungle = mix(vec3(0.045, 0.13, 0.035), vec3(0.14, 0.27, 0.07), n1 * 0.7 + n2 * 0.3);
   vec3 sand = mix(vec3(0.97, 0.91, 0.76), vec3(0.9, 0.82, 0.65), n2 * 0.6);
   float grass = smoothstep(0.24, 0.4, dB + (n2 - 0.5) * 0.12);
   vec3 tcol = mix(sand, jungle, grass);
@@ -549,68 +551,96 @@ function terrainMaterial(kind: 'ring' | 'isle', u: Record<string, THREE.IUniform
 }
 
 // ---- vegetation and villages
-function puffGeometry(w: number, h: number) {
-  const g = new THREE.SphereGeometry(1, w, h);
-  const p = g.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const k = 1 + 0.22 * (noise2(x * 2.3 + z * 1.1, y * 2.3 - z * 0.7) - 0.5) * 2;
-    p.setXYZ(i, x * k, y * k * 0.78 + 0.1, z * k);
+// A broadleaf jungle tree: a crown of rounded lobes, each a clump of painted leaf cards. Normals
+// come from the lobe and the crown, not the cards, so every lobe shades like a cauliflower floret
+// while its outline stays leafy; inner and lower cards are darker (ambient occlusion in the colour).
+// Unit crown radius about 1, standing on y = 0.
+function broadleafGeometry(seed: number, lobes: number, cards: number) {
+  const r = rng(seed);
+  const geo = new PlantGeo();
+  const UP = new THREE.Vector3(0, 1, 0);
+  const X = new THREE.Vector3(1, 0, 0);
+  const C = new THREE.Vector3(0, 1.3, 0);
+  const L: Array<{ c: THREE.Vector3; r: number; u0: number; ph: number }> = [];
+  L.push({ c: new THREE.Vector3((r() - 0.5) * 0.16, 1.58 + r() * 0.14, (r() - 0.5) * 0.16), r: 0.6 + r() * 0.08, u0: r() < 0.5 ? 0 : 0.5, ph: r() });
+  for (let i = 1; i < lobes; i++) {
+    const a = (i / (lobes - 1)) * TAU + r() * 0.7;
+    const rr = 0.46 + r() * 0.16;
+    L.push({ c: new THREE.Vector3(Math.cos(a) * rr, 1.06 + r() * 0.36, Math.sin(a) * rr), r: 0.4 + r() * 0.16, u0: r() < 0.5 ? 0 : 0.5, ph: r() });
   }
-  g.computeVertexNormals();
-  return g;
+  const col = new THREE.Color();
+  const P = new THREE.Vector3();
+  const N = new THREE.Vector3();
+  const V = new THREE.Vector3();
+  // the trunk, from the atlas's strip of bark
+  const sides = 5;
+  const tb = geo.count;
+  for (let j = 0; j <= 1; j++) {
+    const y = j * 1.18;
+    const rad = j ? 0.05 : 0.085;
+    col.setRGB(0.5, 0.46, 0.42).multiplyScalar(j ? 0.55 : 0.9);
+    for (let i = 0; i <= sides; i++) {
+      const a = (i / sides) * TAU;
+      N.set(Math.cos(a), 0, Math.sin(a));
+      geo.vert(P.set(N.x * rad, y, N.z * rad), N, 0.979 + (i / sides) * 0.018, j, col, y / 2.2, 0, 0, 0);
+    }
+  }
+  for (let i = 0; i < sides; i++) geo.quad(tb + i, tb + i + sides + 1, tb + i + sides + 2, tb + i + 1);
+  // the leaf cards
+  const t1 = new THREE.Vector3();
+  const t2 = new THREE.Vector3();
+  for (const lobe of L) {
+    for (let j = 0; j < cards; j++) {
+      const yk = 1 - ((j + 0.5) / cards) * 1.65;
+      const rk = Math.sqrt(Math.max(0, 1 - yk * yk));
+      const ph = j * 2.39996 + lobe.ph * TAU;
+      const dir = new THREE.Vector3(Math.cos(ph) * rk, yk, Math.sin(ph) * rk);
+      const center = lobe.c.clone().addScaledVector(dir, lobe.r * (0.62 + r() * 0.24));
+      const nrm = dir.clone().add(V.set(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(0.55)).normalize();
+      t1.crossVectors(nrm, Math.abs(nrm.y) < 0.95 ? UP : X).normalize();
+      t2.crossVectors(nrm, t1);
+      const roll = r() * TAU;
+      const c0 = Math.cos(roll);
+      const s0 = Math.sin(roll);
+      const a1 = t1.clone().multiplyScalar(c0).addScaledVector(t2, s0);
+      const a2 = t2.clone().multiplyScalar(c0).addScaledVector(t1, -s0);
+      const size = lobe.r * (1.05 + r() * 0.4);
+      const base = geo.count;
+      for (const [cx, cy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        P.copy(center).addScaledVector(a1, (cx * size) / 2).addScaledVector(a2, (cy * size) / 2);
+        N.subVectors(P, lobe.c).normalize().multiplyScalar(0.7).add(V.subVectors(P, C).normalize().multiplyScalar(0.3)).normalize();
+        const inner = Math.min(1, P.distanceTo(lobe.c) / lobe.r);
+        const ao = (0.42 + 0.58 * smooth(0.5, 2.1, P.y)) * (0.68 + 0.32 * inner);
+        col.setRGB(ao, ao, ao);
+        const u = lobe.u0 + 0.004 + ((cx + 1) / 2) * 0.476;
+        geo.vert(P, N, u, 0.01 + ((cy + 1) / 2) * 0.98, col, P.y / 2.2, lobe.ph, Math.min(1, Math.hypot(P.x, P.z) / 1.1), cx > 0 || cy > 0 ? 1 : 0.4);
+      }
+      geo.quad(base, base + 1, base + 2, base + 3);
+    }
+  }
+  return geo.build();
 }
 
-function palmGeometry() {
-  const pos: number[] = [];
-  const col: number[] = [];
-  const idx: number[] = [];
-  const trunk = new THREE.Color('#8a6a48');
-  const leafA = new THREE.Color('#2c6420');
-  const leafB = new THREE.Color('#7aa83a');
-  const sides = 5, rows = 5;
-  for (let j = 0; j <= rows; j++) {
-    const t = j / rows;
-    const rad = 0.035 * (1 - 0.45 * t);
-    const shade = j % 2 ? 1 : 0.8;
-    for (let i = 0; i < sides; i++) {
-      const a = (i / sides) * TAU;
-      pos.push(0.12 * t * t + Math.cos(a) * rad, t, Math.sin(a) * rad);
-      col.push(trunk.r * shade, trunk.g * shade, trunk.b * shade);
-    }
+// Palm trunks and their coconuts share one draw.
+function mergeWood(a: THREE.BufferGeometry, b: THREE.BufferGeometry) {
+  const out = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'uv', 'color', 'aWind']) {
+    const A = a.getAttribute(name) as THREE.BufferAttribute;
+    const B = b.getAttribute(name) as THREE.BufferAttribute;
+    const arr = new Float32Array(A.array.length + B.array.length);
+    arr.set(A.array as Float32Array);
+    arr.set(B.array as Float32Array, A.array.length);
+    out.setAttribute(name, new THREE.BufferAttribute(arr, A.itemSize));
   }
-  for (let j = 0; j < rows; j++) for (let i = 0; i < sides; i++) {
-    const a = j * sides + i, b = j * sides + ((i + 1) % sides);
-    idx.push(a, a + sides, b, b, a + sides, b + sides);
-  }
-  const fronds = 7, steps = 4;
-  const c = new THREE.Color();
-  for (let f = 0; f < fronds; f++) {
-    const a = (f / fronds) * TAU + 0.3 * Math.sin(f * 2.1);
-    const len = 0.44 + 0.08 * Math.sin(f * 1.7);
-    const base = pos.length / 3;
-    for (let k = 0; k <= steps; k++) {
-      const t = k / steps;
-      const r = len * t;
-      const y = 1 + (0.2 * t - 0.5 * t * t) * len * 1.5;
-      const w = 0.085 * Math.sin(Math.PI * Math.min(t * 1.08, 1)) + 0.008;
-      const cx = 0.12 + Math.cos(a) * r, cz = Math.sin(a) * r;
-      const px = -Math.sin(a) * w, pz = Math.cos(a) * w;
-      pos.push(cx + px, y - w * 0.35, cz + pz, cx, y + w * 0.12, cz, cx - px, y - w * 0.35, cz - pz);
-      c.copy(leafA).lerp(leafB, t * 0.85);
-      col.push(c.r, c.g, c.b, c.r * 1.08, c.g * 1.08, c.b * 1.08, c.r, c.g, c.b);
-    }
-    for (let k = 0; k < steps; k++) {
-      const p = base + k * 3;
-      idx.push(p, p + 3, p + 1, p + 1, p + 3, p + 4, p + 1, p + 4, p + 2, p + 2, p + 4, p + 5);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
+  const ia = a.getIndex()!.array;
+  const ib = b.getIndex()!.array;
+  const idx = new Uint32Array(ia.length + ib.length);
+  idx.set(ia);
+  const off = a.getAttribute('position').count;
+  for (let i = 0; i < ib.length; i++) idx[ia.length + i] = ib[i] + off;
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  out.computeBoundingSphere();
+  return out;
 }
 
 function houseGeometries() {
@@ -642,10 +672,10 @@ export function createIsland(
   const tier = quality.tier ?? 'high';
   const Q =
     tier === 'high'
-      ? { grid: 300, ang: 720, puff: 1, puffSeg: [10, 7], palms: 1 }
+      ? { grid: 300, ang: 720, puff: 1, lobes: 5, cards: 10, kinds: 4, palms: 1, fronds: 16 }
       : tier === 'medium'
-        ? { grid: 220, ang: 560, puff: 0.6, puffSeg: [8, 6], palms: 0.7 }
-        : { grid: 160, ang: 420, puff: 0.35, puffSeg: [6, 4], palms: 0.45 };
+        ? { grid: 220, ang: 560, puff: 0.6, lobes: 4, cards: 9, kinds: 4, palms: 0.7, fronds: 14 }
+        : { grid: 160, ang: 420, puff: 0.35, lobes: 4, cards: 7, kinds: 3, palms: 0.45, fronds: 14 };
   const rand = rng(1776);
 
   // ---- baked maps: R = signed distance to the ₿ shore, G = lagoon depth
@@ -820,19 +850,58 @@ export function createIsland(
   walls.receiveShadow = roofs.receiveShadow = true;
   group.add(walls, roofs);
 
-  // ---- jungle canopy: lumpy puffs over the ₿ and the ring's top and inner slopes
-  type Puff = { x: number; y: number; z: number; r: number };
-  const puffs: Puff[] = [];
-  const nearHouse = (x: number, z: number) => houses.some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < 0.1);
-  const stepIsle = 0.2 / Math.sqrt(Q.puff);
+  // ---- plants: shared wind, a clearing a later scene can open, and the sink into the pan
+  const plantU = plantUniforms(0.7);
+  const clearU = { value: new THREE.Vector4(0, 0, 0, 0) };
+  const plantMeshes: THREE.InstancedMesh[] = [];
+  const wrapped = new Set<THREE.Material>();
+  const grow = (pm: PlantMaterial, key: string, geo: THREE.BufferGeometry, count: number) => {
+    const CLEAR = `
+      #ifdef USE_INSTANCING
+      vec3 plantAt = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #else
+      vec3 plantAt = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #endif
+      transformed *= 1.0 - uClear.w * (1.0 - smoothstep(uClear.z * 0.7, uClear.z, distance(plantAt.xz, uClear.xy)));`;
+    for (const [m, sink] of [
+      [pm.material, true],
+      [pm.depth, false],
+    ] as const) {
+      if (wrapped.has(m)) continue;
+      wrapped.add(m);
+      const prev = m.onBeforeCompile;
+      m.onBeforeCompile = (sh, rr) => {
+        prev.call(m, sh, rr);
+        sh.uniforms.uClear = clearU;
+        if (sink) sh.uniforms.uSink = sinkU;
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nuniform vec4 uClear;' + (sink ? '\nuniform float uSink;' : ''))
+          .replace('#include <project_vertex>', CLEAR + (sink ? '\ntransformed *= 1.0 - uSink;' : '') + '\n#include <project_vertex>');
+      };
+      m.customProgramCacheKey = () => 'ib-isle-' + key + (sink ? '' : '-depth');
+    }
+    const mesh = new THREE.InstancedMesh(geo, pm.material, count);
+    mesh.customDepthMaterial = pm.depth;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    plantMeshes.push(mesh);
+    group.add(mesh);
+    return mesh;
+  };
+
+  // ---- the jungle: clumped broadleaf trees over the ₿ and the ring's top and inner slopes
+  type Tree = { x: number; y: number; z: number; r: number; tall: number };
+  const trees: Tree[] = [];
+  const nearHouse = (x: number, z: number, r = 0.08) => houses.some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < (0.24 + r) ** 2);
+  const stepIsle = 0.24 / Math.sqrt(Q.puff);
   for (let x = -7; x < 7; x += stepIsle) {
     for (let z = -7.5; z < 7.5; z += stepIsle) {
-      const px = x + (rand() - 0.5) * stepIsle, pz = z + (rand() - 0.5) * stepIsle;
+      const px = x + (rand() - 0.5) * stepIsle * 0.9, pz = z + (rand() - 0.5) * stepIsle * 0.9;
       const d = sampleD(px, pz);
-      if (d < 0.34 + rand() * 0.16 || nearHouse(px, pz)) continue;
-      if (noise2(px * 0.9 + 7.0, pz * 0.9) < 0.2) continue;
-      const r = (0.15 + rand() * 0.14) * (0.8 + 0.4 * smooth(0.5, 1.4, d));
-      puffs.push({ x: px, y: isleHeight(px, pz) + r * 0.3, z: pz, r });
+      if (d < 0.34 + rand() * 0.16) continue;
+      const r = stepIsle * (0.8 + rand() * 0.42) * (0.85 + 0.3 * smooth(0.5, 1.4, d));
+      if (nearHouse(px, pz, r * 0.6) || noise2(px * 0.9 + 7.0, pz * 0.9) < 0.12) continue;
+      trees.push({ x: px, y: isleHeight(px, pz), z: pz, r, tall: rand() < 0.07 ? 1.3 + rand() * 0.25 : 0.82 + rand() * 0.32 });
     }
   }
   const stepRing = 0.3 / Math.sqrt(Q.puff);
@@ -842,40 +911,44 @@ export function createIsland(
       const ss = s + (rand() - 0.5) * stepRing;
       if (ss > 0.78) continue;
       const [x, h, z] = ringPoint(ss, th);
-      if (h < 0.4 || nearHouse(x, z) || noise2(x * 0.7, z * 0.7 + 5.0) < 0.16) continue;
-      const r = 0.19 + rand() * 0.2;
-      puffs.push({ x, y: h + r * 0.28, z, r });
+      const r = stepRing * (0.78 + rand() * 0.42);
+      if (h < 0.4 || nearHouse(x, z, r * 0.6) || noise2(x * 0.7, z * 0.7 + 5.0) < 0.1) continue;
+      trees.push({ x, y: h, z, r, tall: rand() < 0.06 ? 1.3 + rand() * 0.25 : 0.82 + rand() * 0.32 });
     }
   }
-  const puffMat = new THREE.MeshStandardMaterial({ roughness: 0.88, envMapIntensity: 0.75 });
-  puffMat.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float vPuffY;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPuffY = normal.y;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vPuffY;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.45 + 0.55 * smoothstep(-0.75, 0.85, vPuffY);');
-  };
-  sinkable(puffMat, 'puff');
-  const canopy = new THREE.InstancedMesh(puffGeometry(Q.puffSeg[0], Q.puffSeg[1]), puffMat, puffs.length);
-  puffs.forEach((p, i) => {
-    q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, rand() * TAU);
-    m4.compose(v3.set(p.x, p.y, p.z), q, sc.set(p.r, p.r * (0.85 + rand() * 0.3), p.r));
-    canopy.setMatrixAt(i, m4);
-    canopy.setColorAt(i, col.setHSL(0.25 + rand() * 0.08, 0.5 + rand() * 0.2, 0.17 + rand() * 0.13));
+  const tex = plantTextures();
+  const leafPM = () => plantMaterial(plantU, { map: tex.broadleaf, cut: true, coverage: tier !== 'low', keepNormals: true, trans: 0.75, roughness: 0.78, env: 0.55 }, 'broadleaf');
+  const kinds = Q.kinds;
+  const byKind: Tree[][] = Array.from({ length: kinds }, () => []);
+  trees.forEach((t) => byKind[Math.floor(rand() * kinds) % kinds].push(t));
+  const e = new THREE.Euler();
+  byKind.forEach((list, k) => {
+    const mesh = grow(leafPM(), 'tree', broadleafGeometry(300 + k * 17, Q.lobes, Q.cards), list.length);
+    list.forEach((t, i) => {
+      e.set((rand() - 0.5) * 0.12, rand() * TAU, (rand() - 0.5) * 0.12);
+      q.setFromEuler(e);
+      m4.compose(v3.set(t.x, t.y - 0.04 * t.r, t.z), q, sc.set(t.r, t.r * t.tall, t.r));
+      mesh.setMatrixAt(i, m4);
+      // patches of forest share a cast: yellow-green, deep green, blue-green; a few trees in flower
+      const patch = noise2(t.x * 0.33 + 11, t.z * 0.33 - 4);
+      const kk = rand();
+      if (kk < 0.012) col.setHSL(0.02 + rand() * 0.025, 0.78, 0.4);
+      else if (kk < 0.02) col.setHSL(0.125 + rand() * 0.02, 0.82, 0.44);
+      else col.setHSL(0.2 + patch * 0.13 + (rand() - 0.5) * 0.05, 0.48 + rand() * 0.26, 0.33 + rand() * 0.14 + (patch - 0.5) * 0.06);
+      mesh.setColorAt(i, col);
+    });
   });
-  canopy.castShadow = true;
-  canopy.receiveShadow = true;
-  group.add(canopy);
 
-  // ---- palms along the beaches
-  const palmSpots: Array<[number, number, number]> = [];
+  // ---- coconut palms along the beaches, leaning out over the water
+  const palmSpots: Array<[number, number, number, number]> = [];
   for (let t = 0; t < 4000 && palmSpots.length < 150 * Q.palms; t++) {
     const x = (rand() - 0.5) * 13, z = (rand() - 0.5) * 15;
     const d = sampleD(x, z);
-    if (d < 0.1 || d > 0.42 || nearHouse(x, z)) continue;
+    if (d < 0.1 || d > 0.42 || nearHouse(x, z, 0.06)) continue;
     if (palmSpots.some(([a, , b]) => (a - x) ** 2 + (b - z) ** 2 < 0.09)) continue;
-    palmSpots.push([x, isleHeight(x, z), z]);
+    const gx = sampleD(x + 0.05, z) - sampleD(x - 0.05, z);
+    const gz = sampleD(x, z + 0.05) - sampleD(x, z - 0.05);
+    palmSpots.push([x, isleHeight(x, z), z, Math.atan2(-gz, -gx) + (rand() - 0.5) * 0.9]);
   }
   for (let a = 0; a < TAU; a += 0.055 / Q.palms) {
     const th = a + rand() * 0.03;
@@ -884,23 +957,32 @@ export function createIsland(
     const rr = ringCenter(th) + s * ringScale(th);
     const x = Math.cos(th) * rr, z = Math.sin(th) * rr;
     const h = islandHeight(rr, th).h;
-    if (h < 0.15 || nearHouse(x, z)) continue;
-    palmSpots.push([x, h, z]);
+    if (h < 0.15 || nearHouse(x, z, 0.06)) continue;
+    palmSpots.push([x, h, z, th + Math.PI + (rand() - 0.5) * 0.9]);
   }
-  const palmMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide, envMapIntensity: 0.7 });
-  sinkable(palmMat, 'palm');
-  const palms = new THREE.InstancedMesh(palmGeometry(), palmMat, palmSpots.length);
-  const e = new THREE.Euler();
-  palmSpots.forEach(([x, y, z], i) => {
-    const s = 0.5 + rand() * 0.3;
-    e.set((rand() - 0.5) * 0.25, rand() * TAU, (rand() - 0.5) * 0.25);
-    q.setFromEuler(e);
-    m4.compose(v3.set(x, y - 0.02, z), q, sc.set(s, s, s));
-    palms.setMatrixAt(i, m4);
-    palms.setColorAt(i, col.setRGB(0.85 + rand() * 0.25, 0.85 + rand() * 0.25, 0.85 + rand() * 0.2));
+  const palmPM = palmMaterials(plantU, 'far', tier !== 'low');
+  const palmKinds = 3;
+  const palmGeo = Array.from({ length: palmKinds }, (_, k) =>
+    coconutPalm({ detail: 'far', seed: 70 + k, lean: 0.1 + k * 0.08, fronds: Q.fronds + (k % 2) * 2, girth: 0.028, reach: 0.44 }),
+  );
+  const palmByKind: Array<Array<[number, number, number, number]>> = Array.from({ length: palmKinds }, () => []);
+  palmSpots.forEach((p) => palmByKind[Math.floor(rand() * palmKinds) % palmKinds].push(p));
+  palmByKind.forEach((list, k) => {
+    // nuts ride with the trunk (one draw for the wood and the coconuts)
+    const wood = mergeWood(palmGeo[k].trunk, palmGeo[k].nuts);
+    const trunks = grow(palmPM.trunk, 'palm-trunk', wood, list.length);
+    const crowns = grow(palmPM.leaf, 'palm-frond', palmGeo[k].fronds, list.length);
+    list.forEach(([x, y, z, yaw], i) => {
+      const s = 0.5 + rand() * 0.3;
+      e.set((rand() - 0.5) * 0.06, -yaw, (rand() - 0.5) * 0.06);
+      q.setFromEuler(e);
+      m4.compose(v3.set(x, y - 0.02, z), q, sc.set(s, s, s));
+      trunks.setMatrixAt(i, m4);
+      crowns.setMatrixAt(i, m4);
+      crowns.setColorAt(i, col.setRGB(0.88 + rand() * 0.24, 0.88 + rand() * 0.24, 0.85 + rand() * 0.2));
+      trunks.setColorAt(i, col.setRGB(1, 1, 1));
+    });
   });
-  palms.castShadow = true;
-  group.add(palms);
 
   // ---- waterfalls off the seaward cliffs, with mist where they land
   const timeU = terrainU.uTime;
@@ -1197,6 +1279,9 @@ export function createIsland(
     lagoonAdd,
     shore,
     occluder,
+    clearing(x, z, r, k) {
+      clearU.value.set(x, z, r, k);
+    },
     update(st) {
       const mo = st.morph ?? { rise: 0, sink: 0, drain: 0, pan: 0, notes: 0 };
       timeU.value = st.time;
@@ -1214,7 +1299,8 @@ export function createIsland(
       terrainU.uNotes.value = mo.notes;
       terrainU.uDrain.value = mo.drain;
       sinkU.value = mo.sink;
-      [walls, roofs, canopy, palms].forEach((m) => {
+      plantU.uTime.value = st.time;
+      [walls, roofs, ...plantMeshes].forEach((m) => {
         m.visible = mo.sink < 0.999;
         m.castShadow = mo.sink < 0.01;
       });

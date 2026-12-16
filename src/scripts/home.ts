@@ -1,6 +1,7 @@
 import { ANCHORS } from './film/timeline';
 import { initChrome } from './chrome';
 import { initNav } from './nav';
+import { initSubscribe } from './subscribe';
 import type { Film, FrameInfo } from './film/index';
 
 const html = document.documentElement;
@@ -12,6 +13,7 @@ const strikeParam = params.get('strike');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 initChrome();
+initSubscribe();
 if (shot !== null) html.classList.add('is-shot');
 
 // ---- words that rise into place

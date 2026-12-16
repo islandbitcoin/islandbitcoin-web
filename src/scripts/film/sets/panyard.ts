@@ -59,7 +59,10 @@ export const PANYARD_SHOTS: Shot[] = [
   { p: -0.2, cam: heroPt(0, 2.1, -0.3), look: heroPt(0, 0, -0.1), fov: 32, focus: 2.05, aperture: 0.3, shift: 0.1, tall: 0.05 },
   { p: 0.08, cam: [1.8, 2.75, 5.5], look: [0, 0.8, 0.9], fov: 34, focus: 4.1, aperture: 0.38, shift: 0.34, tall: 0.14 },
   { p: 0.32, cam: [2.3, 4.7, 4.9], look: [0, 0.4, 0], fov: 36, focus: 6.8, aperture: 0.2, shift: 0.3, tall: 0.1 },
-  { p: 0.62, cam: [0.02, 10.4, 0.36], look: [0, 0, 0], fov: 38, focus: 10.3, aperture: 0.06, shift: 0, tall: 0 },
+  // Last moments: down over the ring, straight into its light as it flares. At the edge the ring is
+  // 22 degrees across, the size of the halo round Energy's noon sun, which takes its place.
+  { p: 0.5, cam: [0.0, 1.55 / Math.tan((22 * Math.PI) / 180), 0.05], look: [0, 0, 0], fov: 60, focus: 3.8, aperture: 0.03, shift: 0, tall: 0 },
+  { p: 0.62, cam: [0.0, 3.45, 0.045], look: [0, 0, 0], fov: 60, focus: 3.4, aperture: 0.03, shift: 0, tall: 0 },
 ];
 
 // ---- the players: one behind each pan, sticks in both hands
@@ -159,6 +162,7 @@ uniform sampler2D uMirror;
 uniform vec2 uMirrorTexel;
 uniform float uArc;
 uniform float uPulse;
+uniform float uFlare;
 uniform float uReflOn;
 varying vec4 vMirror;
 varying vec2 vW;
@@ -501,6 +505,7 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
     uMirrorTexel: { value: new THREE.Vector2(1 / 512, 1 / 512) },
     uArc: { value: 0 },
     uPulse: { value: 0 },
+    uFlare: { value: 0 },
     uReflOn: { value: quality.reflections ? 1 : 0 },
   };
   const floorMat = new THREE.MeshStandardMaterial({ color: 0x121013, roughness: 0.62, metalness: 0, envMap: env, envMapIntensity: 0.35 });
@@ -540,6 +545,11 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
           vec3 gold = vec3(1.0, 0.6, 0.21);
           float k = 1.0 + uPulse * 1.6;
           outgoingLight += gold * (band * (lit * 7.0 + head * 26.0) * k + halo * (lit * 0.22 * k + head * 1.6));
+          // the flare: the ring burns brighter and its glow spreads across the floor until it fills the frame
+          float fl = uFlare * uFlare;
+          float spread = exp(-pow((rr - ${FLOOR_RING.toFixed(2)}) / mix(0.2, 2.2, uFlare), 2.0));
+          float pool = 1.0 - smoothstep(0.0, ${FLOOR_RING.toFixed(2)} * 1.15, rr);
+          outgoingLight += mix(gold, vec3(1.0, 0.86, 0.66), 0.3 * uFlare) * (band * fl * 80.0 + spread * fl * 3.6 + pool * fl * 0.9);
         }
         #include <opaque_fragment>`,
       );
@@ -642,9 +652,11 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
       floorU.uArc.value = arc;
       pulse = arc >= 0.999 ? Math.min(1, pulse + dt * 1.5) : Math.max(0, pulse - dt * 2);
       floorU.uPulse.value = pulse * (0.75 + 0.25 * Math.sin(time * 4));
+      const flare = smooth(0.3, 0.52, p);
+      floorU.uFlare.value = flare;
       return {
-        exposure: 1.06,
-        bloom: 1.05,
+        exposure: 1.06 + 0.1 * flare,
+        bloom: 1.05 + 1.6 * flare,
         sat: 1.02,
         grain: 0.04,
         focus: s.focus,

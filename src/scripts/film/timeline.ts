@@ -536,3 +536,8 @@ export function mixSampled(a: Sampled, b: Sampled, t: number): Sampled {
 export function sampleKey(key: Key): Sampled {
   return blendKeys(key, key, 0);
 }
+
+/** Round 4 hand-off between the orbit sequence and the construction descent: the island-world
+ *  frame at c = 5.6. The orbit builder owns these numbers; the descent reads them. */
+// Round 4 orbit: 38 degrees down, as from a plane, so the dark sea below the camera stays out of a phone's frame.
+export const ORBIT_HANDOFF = { c: 5.6, cam: [0, 115, 147] as [number, number, number], look: [0, 0, 0] as [number, number, number], fov: 40 };

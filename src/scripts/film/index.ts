@@ -2,20 +2,23 @@ import * as THREE from 'three';
 import { SKY_VERT, skyFragment } from './glsl';
 import { KEYS, PRE_DAWN, mixSampled, sample, sampleKey, type Sampled } from './timeline';
 import { PAN_K, PAN_RIM, PAN_RISE, createIsland } from './island';
-import { createFlashLogo, createOneLove } from './logos';
+import { createFlashLogo } from './flash-logo'; // round 4 flash: the exact wordmark in 3D
 import { createOcean } from './ocean';
 import { createBeacons, createLightning, createRain, createSats } from './effects';
 import { createStack } from './stack';
+import { createConstruction, descend } from './construction'; // round 4 build: the construction time-lapse
 import { Post, type PostParams } from './post';
 import { HERO_PAN, PANYARD_SHOTS, createPanyard } from './sets/panyard';
 import { createSolar } from './sets/solar';
 import { createUndersea } from './sets/undersea';
-import { createCascade } from './sets/cascade';
+// Foundation is the Roots world (round 4); cascade.ts stays on disk until the lead removes it.
+import { createRoots } from './sets/roots';
+import { createOrbit, orbitIsland, orbitWindow, type OrbitSet } from './sets/orbit'; // round 4 orbit: rise to space, One Love, dive
 import { sampleShots, type FilmSet, type SetLook, type SetQuality } from './sets/kit';
 
 // The four pillars are their own worlds. Each builder makes one set; the film renders it in
 // place of the island while its pillar is on screen and opens one world into the next.
-const SET_BUILDERS: Array<(r: THREE.WebGLRenderer, q: SetQuality) => FilmSet> = [createPanyard, createSolar, createUndersea, createCascade];
+const SET_BUILDERS: Array<(r: THREE.WebGLRenderer, q: SetQuality) => FilmSet> = [createPanyard, createSolar, createUndersea, createRoots];
 const FIRST_SET_KEY = 7;
 const SET_EDGES = [6.5, 7.5, 8.5, 9.5, 10.5];
 const BLEND = 0.085;
@@ -145,12 +148,14 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
   const lightning = createLightning();
   scene.add(lightning.group);
   const flashLogo = createFlashLogo();
-  const oneLove = createOneLove();
-  scene.add(flashLogo.group, oneLove.group);
+  scene.add(flashLogo.group);
   const beacons = createBeacons();
   scene.add(beacons.group);
   const stack = createStack(quality.transmission);
   scene.add(stack.group);
+  // round 4 build: the worksite the stack rises out of, c 5.6 to 6 (construction.ts)
+  const construction = createConstruction(stack, sky, quality.tier, island);
+  scene.add(construction.group, construction.lights);
 
   const sun = new THREE.DirectionalLight(0xffffff, 1);
   // The cliffs, jungle and villages throw real shadows; low tier goes without.
@@ -356,8 +361,10 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     rain.update(time, s.rain, lightning.flash);
     beacons.update(time, s.beacons);
     stack.update(time, s.stack, s.explode);
+    construction.update(c, time, s, camera, height); // round 4 build: cranes, scaffolding, the stack's build
     flashLogo.update(c, time, camera, lightning.flash);
-    oneLove.update(c, time, camera);
+    // round 4 orbit: the rise leaves the island from c = 4.38; the wordmark shrinks away first.
+    if (c > 4.38 && flashLogo.group.visible) flashLogo.group.scale.multiplyScalar(Math.max(1e-4, 1 - THREE.MathUtils.smoothstep(c, 4.38, 4.5)));
   }
 
   function updateEnv(now: number, force = false) {
@@ -391,11 +398,13 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
       introT = Math.min(1, introT + dt * speed);
     }
     let s = sample(c);
+    s = descend(c, s); // round 4 build: the camera comes down onto the worksite, c 5.6 to 6
     if (introT < 1) {
       const e = introT * introT * (3 - 2 * introT);
       s = mixSampled(preDawn, s, e);
     }
     if (debugOverride) s = { ...s, ...(window as unknown as { __filmOverride?: Partial<Sampled> }).__filmOverride };
+    s = orbitIsland(c, s); // round 4 orbit: the island's camera and light for the rise and the landing
     s = panMatch(s);
     curtain = Math.min(1, curtain + dt / 1.4);
 
@@ -412,6 +421,15 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     const L = layersAt(c);
     const exposureK = 0.15 + 0.85 * curtain;
     let info = { clock: s.clock, name: s.name };
+    // round 4 orbit: from the rise to the dive the orbit world renders in place of the island,
+    // with a match dissolve at each end (sets/orbit.ts).
+    const ow = orbitWindow(c);
+    if (ow) {
+      renderOrbit(ow.m, s, exposureK, dt);
+      callouts.forEach((co) => (co.on = 0));
+      opts.onFrame?.({ clock: s.clock, name: s.name, callouts });
+      return;
+    }
     if (L.b === NONE && L.a === ISLAND) {
       post.finish(renderIsland(s, exposureK));
     } else if (L.b === NONE) {
@@ -542,6 +560,40 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     if (v < SET_EDGES[0] || v > SET_EDGES[SET_EDGES.length - 1]) return { a: ISLAND, b: NONE, m: 0 };
     const i = Math.min(SET_BUILDERS.length - 1, Math.floor(v - SET_EDGES[0]));
     return ready(i) ? { a: i, b: NONE, m: 0 } : { a: ISLAND, b: NONE, m: 0 };
+  }
+
+  // ---- round 4 orbit: the space sequence's world, built on first use or in the background warm-up.
+  let orbit: OrbitSet | null = null;
+  function getOrbit() {
+    if (!orbit) orbit = createOrbit(renderer, setQuality);
+    return orbit;
+  }
+  // The orbit world alone (m = 1) or rising through the island world, brightest first.
+  function renderOrbit(m: number, s: Sampled, exposureK: number, dt: number) {
+    const o = getOrbit();
+    const look = o.update(c, time, dt, camera.aspect, s);
+    const po: PostParams = { ...lookParams(look, exposureK), letterbox: look.letterbox, streak: look.streak };
+    const draw = () => {
+      o.prepare(renderer);
+      renderer.setRenderTarget(post.hdr);
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear();
+      renderer.render(o.scene, o.camera);
+    };
+    if (m >= 0.999) {
+      draw();
+      post.resolve(0, null);
+      post.finish(po, post.slots[0].texture);
+      return;
+    }
+    const pi = renderIsland(s, exposureK);
+    post.resolve(0, null);
+    draw();
+    post.resolve(1, null);
+    mixHand.set(0.5, 0.5);
+    mixColor.setRGB(1, 0.62, 0.3);
+    post.mix(m, mixHand, 1, mixColor, 1);
+    post.finish(blendParams(pi, po, m));
   }
 
   function renderSet(i: number, dt: number): SetLook {
@@ -711,7 +763,18 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
       .catch(() => undefined)
       .then(() => window.setTimeout(warmNext, 120));
   };
-  window.setTimeout(warmNext, still ? 0 : 1800);
+  // round 4 orbit: the space sequence comes first in the film, so it is built and compiled first.
+  const warmOrbit = () => {
+    if (!running) return;
+    const o = getOrbit();
+    o.update(5, time, 0, camera.aspect, sample(5));
+    o.prepare(renderer);
+    renderer
+      .compileAsync(o.scene, o.camera)
+      .catch(() => undefined)
+      .then(() => window.setTimeout(warmNext, 120));
+  };
+  window.setTimeout(warmOrbit, still ? 0 : 1800);
 
   const onVis = () => {
     last = performance.now();
@@ -719,7 +782,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
   document.addEventListener('visibilitychange', onVis);
 
   if (still || location.search.includes('debug')) {
-    (window as unknown as { __film: unknown }).__film = { renderer, scene, camera, lightning, island, ocean, sky, post, stack, beacons, sats, rain, refl, cubeRT, sample, sets, getSet, get c() { return c; } };
+    (window as unknown as { __film: unknown }).__film = { renderer, scene, camera, lightning, island, ocean, sky, post, stack, beacons, sats, rain, refl, cubeRT, sample, sets, getSet, getOrbit, get c() { return c; } };
   }
 
   return {
@@ -734,6 +797,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
       document.removeEventListener('visibilitychange', onVis);
       post.dispose();
       sets.forEach((set) => set?.dispose());
+      orbit?.dispose(); // round 4 orbit
       reflRT.dispose();
       cubeRT.dispose();
       renderer.dispose();

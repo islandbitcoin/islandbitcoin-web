@@ -77,3 +77,14 @@ shows stills from the film (`public/stills/`), one per chapter, loaded only when
 
 `functions/[[path]].js` is a Cloudflare Pages Function that forwards the Lightning address
 and API paths to the lightning server. See DEPLOYMENT.md.
+
+## Round 4 additions
+
+- `film/sets/orbit.ts`: the space sequence, c 4.45 to 5.6. The island rises through a sunset cloud deck to the Earth from orbit (ray traced in one pass: atmosphere, NASA day and night maps with a sharper Caribbean crop, clouds drawn in the shader), then the One Love Bitcoin emblem (outlines traced from the show's own animation, `public/textures/olb-outlines.json`) with its ring of fire, then the dive back. It renders in place of the island between `orbitWindow` edges with a match dissolve at each end; `orbitIsland` drives the island's camera for the rise and the landing. `ORBIT_HANDOFF` in `timeline.ts` is the frame where the dive hands over. Its textures upload in idle time as they load.
+- `film/construction.ts`: the Atoll time-lapse, c 5.6 to 6.0. `descend` flies from `ORBIT_HANDOFF` to the key 6 camera while lattice cranes lift the four glass layers of `stack.ts` off barges; the site clears trees with `island.clearing` and packs away by c 5.99.
+- `film/flash-logo.ts`: the Flash wordmark, traced from the 5120 px artwork in the flash-mobile repo, extruded as pearl glass with a neon bolt; the lightning strike forms it.
+- `film/sets/roots.ts`: Foundation. The island in cutaway: a village above, layered earth below, and a gold root network that lights homes, gardens and boats, with pulses running both ways. Replaces the bowls of round 3.
+- `film/sets/kit.ts`: one high-definition coconut palm (`coconutPalm`, `palmMaterials`) for the island, Energy and Foundation; `island.ts` grows a leaf-card broadleaf jungle.
+- `film/sets/solar.ts`: wind turbines among the palms; the opening shot carries the panyard's ring of light into a 22 degree halo round the sun. `film/sets/undersea.ts`: a humpback passes over the cables.
+- `scripts/subscribe.ts` and `functions/[[path]].js`: the inline subscribe form posts to `POST /subscribe`, which adds the address with the beehiiv API (secrets `BEEHIIV_API_KEY`, `BEEHIIV_PUBLICATION_ID`).
+- `scripts/nav.ts`: scene travel takes 2.2 s for one scene, up to 4.8 s for a long jump.

@@ -118,7 +118,8 @@ export function initNav(hooks: NavHooks) {
   /** Travel to scene k, taking longer the further it is: 1.1 s for one scene, up to 2.4 s. */
   function go(k: number) {
     const dist = Math.abs(k - here());
-    return travel(k, 1100 + 1300 * clamp((dist - 1) / 4, 0, 1));
+    // Half the speed of round 3 (owner, round 4): 2.2 s for one scene, up to 4.8 s for a long jump.
+    return travel(k, 2200 + 2600 * clamp((dist - 1) / 4, 0, 1));
   }
 
   /** One scene forward or back from `aim` (the scene a tween was heading for), or from here.

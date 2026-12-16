@@ -81,14 +81,22 @@ function pattern(kind: number, tint: string) {
   return t;
 }
 
+// Where each layer rests when the stack is complete (key 6): the construction lowers them here.
+export const STACK_REST = { lift: 3.3, gap: 1.8, half: 3.3, thick: 0.42 };
+
+export interface StackPose {
+  rotation: number;
+  layers: Array<{ on: boolean; x: number; y: number; z: number; yaw: number; glyph: number; rim: number }>;
+}
+
 export function createStack(useTransmission: boolean) {
   const group = new THREE.Group();
   group.position.set(0, 0, 0.4);
   const geo = new RoundedBoxGeometry(6.6, 0.42, 6.6, 4, 0.32);
   const plane = new THREE.PlaneGeometry(5.4, 5.4);
   plane.rotateX(-Math.PI / 2);
-  const rim = { value: 1 };
   const layers = TINTS.map((tint, i) => {
+    const rim = { value: 1 };
     const col = new THREE.Color(tint);
     const m = new THREE.MeshPhysicalMaterial({
       color: useTransmission ? new THREE.Color('#ffffff') : col.clone().lerp(new THREE.Color('#ffffff'), 0.5),
@@ -135,7 +143,7 @@ export function createStack(useTransmission: boolean) {
     holder.add(slab, glyph);
     slab.layers.enable(1);
     group.add(holder);
-    return { holder, slab, glyph, material: m };
+    return { holder, slab, glyph, material: m, rim };
   });
 
   const CORNERS = [[3.25, 3.25], [3.25, -3.25], [-3.25, 3.25], [-3.25, -3.25]];
@@ -152,7 +160,10 @@ export function createStack(useTransmission: boolean) {
       const lift = 3.3 + (1 - vis) * -4.5;
       group.rotation.y = time * 0.12 + 0.5;
       layers.forEach((L, i) => {
-        L.holder.position.y = lift + i * gap;
+        L.holder.visible = true;
+        L.glyph.visible = true;
+        L.slab.layers.enable(1);
+        L.holder.position.set(0, lift + i * gap, 0);
         L.holder.rotation.x = Math.sin(time * 0.6 + i) * 0.03 * e;
         L.holder.rotation.z = Math.cos(time * 0.5 + i * 1.3) * 0.03 * e;
         const s = 0.6 + 0.4 * vis;
@@ -160,8 +171,31 @@ export function createStack(useTransmission: boolean) {
         const m = L.material;
         if (m.transparent) m.opacity = 0.58 * vis;
         (L.glyph.material as THREE.MeshBasicMaterial).opacity = vis;
+        L.rim.value = vis;
       });
-      rim.value = vis;
+    },
+    // The construction time-lapse places each layer itself (world positions and yaw), after update.
+    pose(p: StackPose) {
+      group.visible = true;
+      group.rotation.set(0, p.rotation, 0);
+      group.updateMatrixWorld(true);
+      layers.forEach((L, i) => {
+        const q = p.layers[i];
+        L.holder.visible = q.on;
+        // Out over the water the glass would mirror wrongly (transmission through the oblique
+        // mirror camera blows out), so in-flight layers keep out of the reflection.
+        if (q.y < 2.6 || Math.hypot(q.x, q.z) > 9) L.slab.layers.disable(1);
+        else L.slab.layers.enable(1);
+        tmp.set(q.x, q.y, q.z);
+        group.worldToLocal(tmp);
+        L.holder.position.copy(tmp);
+        L.holder.rotation.set(0, q.yaw - p.rotation, 0);
+        L.holder.scale.setScalar(1);
+        if (L.material.transparent) L.material.opacity = 0.58;
+        (L.glyph.material as THREE.MeshBasicMaterial).opacity = q.glyph;
+        L.glyph.visible = q.glyph > 0.002;
+        L.rim.value = q.rim;
+      });
     },
     // For the HTML callouts: each layer's corner that sits furthest to the given side on screen
     // (+1 right, -1 left), so a label always points away from the glass.

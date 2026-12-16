@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { NOISE, SKY, SKY_UNIFORMS } from '../glsl';
-import { BUMP, frameCamera, frondGeometry, leafy, sampleShots, skyDome, skyUniforms, smooth, toScreen, type FilmSet, type SetQuality, type Shot } from './kit';
+import { BUMP, coconutPalm, frameCamera, palmMaterials, plantUniforms, sampleShots, skyDome, skyUniforms, smooth, toScreen, type FilmSet, type SetQuality, type Shot } from './kit';
 
 // Pillar 2, Energy and mining: a solar flower on a palm islet at tropical noon. Nine
 // chrome petals unfold, turn to the sun and pour its light into a gold jewel that burns white.
@@ -110,58 +110,82 @@ void main() {
 }`;
 
 
-interface Palm {
-  group: THREE.Group;
-  fronds: THREE.Mesh[];
-  base: number[];
+// ---- mini wind turbines between the palms: a tapered white tower, a nacelle and three twisted blades
+const DEG = Math.PI / 180;
+function bladeGeometry(R: number) {
+  const SPAN = 18;
+  const RING = 10;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i <= SPAN; i++) {
+    const u = i / SPAN;
+    const r = R * (0.08 + 0.92 * u);
+    // a narrow root that widens to a shoulder, then a long slender taper to the tip
+    const chord = R * (0.15 * Math.pow(1 - u, 0.85) + 0.032) * (u < 0.14 ? 0.5 + (u / 0.14) * 0.5 : 1);
+    const thick = chord * (0.2 - 0.09 * u);
+    const twist = (22 - 18 * u) * DEG;
+    for (let j = 0; j < RING; j++) {
+      const a = (j / RING) * Math.PI * 2;
+      const c = 0.5 - 0.5 * Math.cos(a);
+      const x = chord * (c - 0.3);
+      const z = thick * 0.5 * Math.sin(a) * (1 - 0.7 * c);
+      pos.push(x * Math.cos(twist) - z * Math.sin(twist), r, x * Math.sin(twist) + z * Math.cos(twist));
+    }
+  }
+  const tip = pos.length / 3;
+  pos.push(0, R * 1.005, 0);
+  for (let i = 0; i < SPAN; i++)
+    for (let j = 0; j < RING; j++) {
+      const a = i * RING + j;
+      const b = i * RING + ((j + 1) % RING);
+      idx.push(a, b, b + RING, a, b + RING, a + RING);
+    }
+  for (let j = 0; j < RING; j++) idx.push(SPAN * RING + j, SPAN * RING + ((j + 1) % RING), tip);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
 }
 
-function makePalm(height: number, lean: number, dir: number, seed: number, mats: { trunk: THREE.Material; leaf: THREE.Material; depth: THREE.Material }, frondGeo: THREE.BufferGeometry): Palm {
+interface Turbine {
+  group: THREE.Group;
+  rotor: THREE.Group;
+  speed: number;
+  phase: number;
+}
+function makeTurbine(height: number, R: number, yaw: number, white: THREE.Material, base: THREE.Material, blade: THREE.BufferGeometry): Turbine {
   const group = new THREE.Group();
-  const dx = Math.cos(dir);
-  const dz = Math.sin(dir);
-  const curve = new THREE.QuadraticBezierCurve3(
-    new THREE.Vector3(0, -0.3, 0),
-    new THREE.Vector3(dx * lean * 0.15, height * 0.55, dz * lean * 0.15),
-    new THREE.Vector3(dx * lean, height, dz * lean),
-  );
-  const TS = 28;
-  const RS = 10;
-  const trunk = new THREE.TubeGeometry(curve, TS, 0.17, RS, false);
-  const tp = trunk.attributes.position as THREE.BufferAttribute;
-  const c = new THREE.Vector3();
-  for (let k = 0; k < tp.count; k++) {
-    const t = Math.floor(k / (RS + 1)) / TS;
-    curve.getPoint(t, c);
-    const f = 1 - 0.38 * t + (t < 0.06 ? (0.06 - t) * 5 : 0);
-    tp.setXYZ(k, c.x + (tp.getX(k) - c.x) * f, c.y + (tp.getY(k) - c.y) * f, c.z + (tp.getZ(k) - c.z) * f);
+  const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.05 * R, 0.1 * R, height, 32, 1), white);
+  tower.position.y = height / 2;
+  const footing = new THREE.Mesh(new THREE.CylinderGeometry(0.24 * R, 0.27 * R, 0.16, 40), base);
+  footing.position.y = 0.02;
+  const head = new THREE.Group();
+  head.position.y = height;
+  head.rotation.y = yaw;
+  const nacelle = new THREE.Mesh(new THREE.CapsuleGeometry(0.072 * R, 0.34 * R, 8, 24), white);
+  nacelle.rotation.x = Math.PI / 2;
+  nacelle.position.z = -0.05 * R;
+  const rotor = new THREE.Group();
+  rotor.position.z = 0.2 * R;
+  const spinner = new THREE.Mesh(new THREE.SphereGeometry(0.085 * R, 32, 16), white);
+  spinner.scale.set(1, 1, 1.55);
+  rotor.add(spinner);
+  for (let k = 0; k < 3; k++) {
+    const b = new THREE.Mesh(blade, white);
+    b.rotation.z = (k / 3) * Math.PI * 2;
+    rotor.add(b);
   }
-  trunk.computeVertexNormals();
-  const tm = new THREE.Mesh(trunk, mats.trunk);
-  tm.castShadow = true;
-  tm.receiveShadow = true;
-  group.add(tm);
-  const top = curve.getPoint(1);
-  const fronds: THREE.Mesh[] = [];
-  const base: number[] = [];
-  const n = 11;
-  for (let k = 0; k < n; k++) {
-    const a = (k / n) * Math.PI * 2 + Math.sin(seed * 9.1 + k) * 0.25;
-    const holder = new THREE.Group();
-    holder.position.copy(top);
-    holder.rotation.y = a;
-    const f = new THREE.Mesh(frondGeo, mats.leaf);
-    f.customDepthMaterial = mats.depth;
-    f.castShadow = true;
-    const pitch = 0.35 + Math.sin(seed * 3.7 + k * 1.9) * 0.3;
-    f.rotation.z = pitch;
-    f.scale.setScalar(0.85 + 0.3 * Math.abs(Math.sin(seed + k * 2.3)));
-    holder.add(f);
-    group.add(holder);
-    fronds.push(f);
-    base.push(pitch);
-  }
-  return { group, fronds, base };
+  head.add(nacelle, rotor);
+  group.add(footing, tower, head);
+  group.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+    }
+  });
+  return { group, rotor, speed: 0, phase: 0 };
 }
 
 export function createSolar(renderer: THREE.WebGLRenderer, quality: SetQuality): FilmSet {
@@ -260,22 +284,10 @@ export function createSolar(renderer: THREE.WebGLRenderer, quality: SetQuality):
     scene.add(h);
   });
 
-  const palmMats = {
-    trunk: (() => {
-      const m = new THREE.MeshStandardMaterial({ color: 0x8a7458, roughness: 0.95 });
-      m.onBeforeCompile = (sh) => {
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vBark;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvBark = uv;');
-        sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', '#include <common>\nvarying vec2 vBark;')
-          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.72 + 0.28 * smoothstep(0.15, 0.55, fract(vBark.x * 44.0));');
-      };
-      return m;
-    })(),
-    leaf: leafy(new THREE.MeshStandardMaterial({ color: 0x4f8a22, roughness: 0.78, side: THREE.DoubleSide, envMapIntensity: 0.12 })),
-    depth: leafy(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })),
-  };
-  const frondGeo = frondGeometry();
-  const palms: Palm[] = [];
+  // ---- coconut palms (the shared high-definition palm, every leaflet modelled) and the wind
+  const plantU = plantUniforms(1, [0.15, -0.99]);
+  const palmMats = palmMaterials(plantU, 'hero', false, 0.035);
+  const leafDensity = quality.tier === 'high' ? 1 : quality.tier === 'medium' ? 0.74 : 0.55;
   [
     [16, 8.4, 1.6, 0.4],
     [19, 7.6, 2.2, 1.3],
@@ -284,12 +296,82 @@ export function createSolar(renderer: THREE.WebGLRenderer, quality: SetQuality):
     [17.5, 8.8, 1.9, 4.3],
     [22.5, 6.8, 2.4, 5.4],
     [13.5, 7.9, 1.5, 6.0],
+    [24.5, 7.0, 2.3, 2.95],
+    [25, 7.8, 2.6, 5.05],
   ].forEach(([r, h, lean, a], i) => {
-    const palm = makePalm(h, lean, a, i + 1, palmMats, frondGeo);
-    palm.group.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
-    scene.add(palm.group);
-    palms.push(palm);
+    const geo = coconutPalm({ detail: 'hero', seed: 40 + i, lean: lean / h, fronds: 16 + ((i * 5) % 7), girth: 0.0165, leaflets: Math.round(46 * leafDensity), reach: 0.41 });
+    const palm = new THREE.Group();
+    palm.position.set(Math.cos(a) * r, -0.06, Math.sin(a) * r);
+    palm.rotation.y = -a;
+    palm.scale.setScalar(h);
+    for (const [g, pm] of [
+      [geo.trunk, palmMats.trunk],
+      [geo.fronds, palmMats.leaf],
+      [geo.nuts, palmMats.nut],
+    ] as const) {
+      const mesh = new THREE.Mesh(g, pm.material);
+      mesh.customDepthMaterial = pm.depth;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      palm.add(mesh);
+    }
+    scene.add(palm);
   });
+
+  // ---- mini wind turbines between the palms, rotors into the wind, each at its own pace
+  const turbineWhite = new THREE.MeshPhysicalMaterial({ color: 0xf3f4f6, roughness: 0.2, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.0 });
+  const turbineBase = new THREE.MeshStandardMaterial({ color: 0xc9c2b4, roughness: 0.9 });
+  const bladeGeo = bladeGeometry(1);
+  const into = Math.atan2(-0.15, 0.99);
+  const turbines: Turbine[] = [
+    [17.5, 5.3, 1.65, 0.85, 1.12],
+    [15.8, 6.1, 1.8, 1.86, 0.94],
+    [16.5, 5.7, 1.7, 3.86, 1.2],
+    [18.6, 6.5, 1.85, 4.82, 1.0],
+    [17.2, 5.0, 1.55, 5.72, 1.08],
+  ].map(([r, h, R, a, sp], i) => {
+    const blade = bladeGeo.clone().scale(R, R, R);
+    const t = makeTurbine(h, R, into + Math.sin(i * 2.7) * 0.09, turbineWhite, turbineBase, blade);
+    t.group.position.set(Math.cos(a) * r, -0.04, Math.sin(a) * r);
+    t.speed = sp * Math.PI * 2;
+    t.phase = i * 1.37;
+    scene.add(t.group);
+    return t;
+  });
+
+  // ---- a 22 degree halo round the sun: the panyard's ring of light, seen again in the noon sky
+  const haloU = { uSunDir: { value: sunDir }, uK: { value: 1 }, uWarm: { value: 1 } };
+  const halo = new THREE.Mesh(
+    new THREE.PlaneGeometry(2, 2),
+    new THREE.ShaderMaterial({
+      uniforms: haloU,
+      vertexShader: /* glsl */ `varying vec3 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uSunDir;
+        uniform float uK;
+        uniform float uWarm;
+        varying vec3 vW;
+        void main() {
+          vec3 d = normalize(vW - cameraPosition);
+          float th = degrees(acos(clamp(dot(d, uSunDir), -1.0, 1.0)));
+          // ice crystals bend light no less than 22 degrees: a sharp red inner edge, then white fading to blue
+          float inner = smoothstep(21.4, 22.05, th);
+          float ring = inner * (exp(-max(th - 22.05, 0.0) / 1.1) * 0.9 + exp(-max(th - 22.05, 0.0) / 5.0) * 0.1) * (1.0 - smoothstep(32.0, 44.0, th));
+          vec3 c = mix(vec3(1.0, 0.36, 0.16), vec3(1.0, 0.94, 0.86), smoothstep(21.9, 23.0, th));
+          c = mix(c, vec3(0.72, 0.84, 1.0), smoothstep(23.5, 30.0, th));
+          c = mix(c, vec3(1.0, 0.6, 0.21), uWarm);
+          // the sky round the sun is bright (forward scattering), so the ring never frames a dark disc
+          vec3 aureole = vec3(1.0, 0.97, 0.92) * (exp(-th / 6.5) * 0.5 + exp(-th / 15.0) * 0.26) * (1.0 - inner * 0.55);
+          gl_FragColor = vec4(c * ring * uK + aureole * uK, 1.0);
+        }`,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  halo.frustumCulled = false;
+  halo.renderOrder = 3;
+  scene.add(halo);
 
   // ---- the flower: a chrome lotus on a slender stem, and a gold jewel at its focus
   const flower = new THREE.Group();
@@ -463,11 +545,16 @@ export function createSolar(renderer: THREE.WebGLRenderer, quality: SetQuality):
   const axis = new THREE.Vector3();
   const coreWorld = new THREE.Vector3();
 
+  const sunAt = (c: [number, number, number], k = 30): [number, number, number] => [c[0] + sunDir.x * k, c[1] + sunDir.y * k, c[2] + sunDir.z * k];
+  const OPEN_A: [number, number, number] = [-2.3, 0.9, -6.6];
+  const OPEN_B: [number, number, number] = [-2.2, 0.95, -6.45];
   const SHOTS: Shot[] = [
-    // From straight above, the islet is the same size the ring of pans was: a match on the circle.
-    { p: -0.62, cam: [2.4, 99, 11.5], look: [0, 0, 0], fov: 38, focus: 100, aperture: 0, shift: 0, tall: 0 },
-    { p: -0.42, cam: [2.7, 92, 12.6], look: [0, 0, 0], fov: 38, focus: 93, aperture: 0, shift: 0, tall: 0 },
-    { p: -0.22, cam: [9, 12, 17], look: [0, 2.6, 0], fov: 34, focus: 20, aperture: 0.08, shift: 0.3, tall: -0.22 },
+    // The panyard's ring of light is still on screen: here it is the halo round the noon sun, the
+    // same size in frame (both 22 degrees across at this lens). Then down to the flower drinking it in.
+    { p: -0.62, cam: OPEN_A, look: sunAt(OPEN_A), fov: 60, focus: 60, aperture: 0, shift: 0, tall: 0 },
+    { p: -0.42, cam: OPEN_B, look: sunAt(OPEN_B), fov: 58, focus: 60, aperture: 0, shift: 0, tall: 0 },
+    { p: -0.27, cam: [-2.9, 1.1, -7.6], look: [0.35, 4.8, 0.9], fov: 46, focus: 8.2, aperture: 0.06, shift: 0.12, tall: -0.08 },
+    { p: -0.13, cam: [8.4, 3.2, -3.4], look: [0, 3.3, 0], fov: 40, focus: 9, aperture: 0.1, shift: 0.24, tall: -0.2 },
     { p: -0.02, cam: [3.3, 1.15, 7.7], look: [0, 3.7, 0], fov: 38, focus: 8.4, aperture: 0.16, shift: 0.3, tall: -0.3 },
     { p: 0.27, cam: [1.9, 2.4, 5.8], look: [0.25, 4.2, 0.75], fov: 32, focus: 5.3, aperture: 0.3, shift: 0.24, tall: -0.2 },
     { p: 0.62, cam: [0.62, 3.85, 1.95], look: [0.27, 4.28, 0.78], fov: 26, focus: 1.25, aperture: 0.5, shift: 0, tall: 0 },
@@ -479,7 +566,8 @@ export function createSolar(renderer: THREE.WebGLRenderer, quality: SetQuality):
     camera,
     update(p, time, _dt, aspect) {
       skyU.uTime.value = time;
-      palms.forEach((palm, i) => palm.fronds.forEach((f, k) => (f.rotation.z = palm.base[k] + Math.sin(time * 1.1 + i * 1.7 + k * 0.9) * 0.045)));
+      plantU.uTime.value = time;
+      turbines.forEach((t) => (t.rotor.rotation.z = -(time * t.speed + t.phase)));
       // unfold, petal by petal, then turn to face the sun
       petals.forEach((petal, i) => {
         const o = smooth(-0.4 + i * 0.022, -0.02 + i * 0.022, p);
@@ -494,6 +582,13 @@ export function createSolar(renderer: THREE.WebGLRenderer, quality: SetQuality):
       beamU.uOn.value = heat * (0.85 + 0.15 * Math.sin(time * 9.0));
       const s = sampleShots(SHOTS, p);
       frameCamera(camera, s, aspect);
+      // the halo keeps its place in the sky round the sun, gold as it arrives from the panyard
+      halo.position.copy(camera.position).addScaledVector(sunDir, 1200);
+      halo.lookAt(camera.position);
+      halo.scale.setScalar(1200 * 1.5);
+      haloU.uWarm.value = 1 - smooth(-0.6, -0.4, p);
+      haloU.uK.value = 0.7 + 0.8 * (1 - smooth(-0.48, -0.26, p));
+      const open = 1 - smooth(-0.45, -0.2, p);
       jewel.getWorldPosition(coreWorld);
       jewelMat.emissiveIntensity = heat * 2.5 + smooth(0.35, 0.6, p) * 30;
       jewel.rotation.y = time * 0.35;
@@ -503,8 +598,8 @@ export function createSolar(renderer: THREE.WebGLRenderer, quality: SetQuality):
       glow.material.color.setScalar(1.4 + 10 * smooth(0.3, 0.62, p));
       const hand = toScreen(camera, coreWorld.x, coreWorld.y, coreWorld.z);
       return {
-        exposure: 0.84,
-        bloom: 0.5 + heat * 0.9,
+        exposure: 0.84 - 0.12 * open,
+        bloom: 0.5 + heat * 0.9 + 0.25 * open,
         sat: 1.2,
         grain: 0.022,
         focus: s.focus,
