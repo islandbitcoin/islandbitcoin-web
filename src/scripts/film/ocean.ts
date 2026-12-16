@@ -144,7 +144,7 @@ float sparks(vec2 p, float t) {
   float h2 = hash12(i + 17.31);
   vec2 o = 0.28 + 0.44 * vec2(h1, h2) - f;
   float life = 0.5 + 0.5 * sin(t * (0.8 + 2.2 * h1) + h2 * 40.0);
-  return exp(-dot(o, o) * 90.0) * life * life * life * step(0.5, h2);
+  return exp(-dot(o, o) * 70.0) * life * life * life * step(0.72, h2);
 }
 void main() {
         vec2 sr = shoreRadii(vW.xz);
@@ -171,9 +171,11 @@ void main() {
         vec3 refl = skyColor(R, 1.0);
         if (uReflOn > 0.5) {
           vec4 rc = vRefl;
-          rc.xy += N.xz * rc.w * 0.05;
+          rc.xy += N.xz * rc.w * 0.04;
           vec4 ro = texture2DProj(uReflTex, rc);
-          refl = refl * (1.0 - ro.a) + ro.rgb;
+          // Rough storm water breaks the island's reflection up instead of mirroring it.
+          float calm = 1.0 - 0.8 * smoothstep(0.45, 0.85, uClouds);
+          refl = refl * (1.0 - ro.a * calm) + ro.rgb * calm;
         }
 
         float sv = sunVisibility();
@@ -195,14 +197,15 @@ void main() {
         float lace = smoothstep(0.44, 0.5, n) * (1.0 - smoothstep(0.56, 0.66, n));
         float foam = foamBand * (lace * 0.85 + smoothstep(0.62, 0.8, n + foamBand * 0.25) * 0.6);
         vec3 foamCol = mix(uHorizon, vec3(1.0), 0.55) * (0.25 + 0.95 * uSunUp) + vec3(0.1, 0.55, 0.7) * uBio * 0.6;
-        col = mix(col, foamCol, foam * 0.9);
+        // Foam fades at night, so the shore is a soft glow instead of a ragged ring.
+        col = mix(col, foamCol, foam * 0.9 * (0.3 + 0.7 * uSunUp));
 
         // Bioluminescence: blue sparks where the water moves, like Jamaica's luminous lagoon.
         if (uBio > 0.01) {
-          float sp = sparks(vW.xz * 2.4, uTime) * 5.0 + sparks(vW.xz * 5.3 + 9.1, uTime * 1.3) * 2.5;
+          float sp = sparks(vW.xz * 2.4, uTime) * 2.4 + sparks(vW.xz * 5.3 + 9.1, uTime * 1.3) * 1.1;
           float crest = smoothstep(-0.05, 0.4, vCrest);
           float nearShore = 1.0 - smoothstep(sr.x, sr.x + 16.0, r);
-          col += vec3(0.1, 0.65, 1.0) * uBio * (sp * (0.3 + crest) * (0.25 + nearShore) + foam * 1.4) * detailFade;
+          col += vec3(0.1, 0.65, 1.0) * uBio * (sp * (0.3 + crest) * (0.25 + nearShore) + foam * 0.55) * detailFade;
         }
 
         col += vec3(0.65, 0.85, 1.0) * ring * 6.0;

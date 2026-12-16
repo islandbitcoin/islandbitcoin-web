@@ -93,7 +93,7 @@ export function createStack(useTransmission: boolean) {
     const m = new THREE.MeshPhysicalMaterial({
       color: useTransmission ? new THREE.Color('#ffffff') : col.clone().lerp(new THREE.Color('#ffffff'), 0.5),
       metalness: 0,
-      roughness: useTransmission ? 0.32 : 0.12,
+      roughness: useTransmission ? 0.17 : 0.12,
       clearcoat: 1,
       clearcoatRoughness: 0.05,
       iridescence: 0.55,
@@ -114,7 +114,7 @@ export function createStack(useTransmission: boolean) {
           '#include <emissivemap_fragment>',
           `#include <emissivemap_fragment>
           float rimF = pow(clamp(1.0 - abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 3.0);
-          totalEmissiveRadiance += uRimColor * (rimF * 1.8 + 0.06) * uRim;`,
+          totalEmissiveRadiance += uRimColor * (rimF * 2.6 + 0.08) * uRim;`,
         );
     };
     const slab = new THREE.Mesh(geo, m);

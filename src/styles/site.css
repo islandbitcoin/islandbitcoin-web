@@ -308,7 +308,7 @@ main { position: relative; z-index: 2; }
 .copy--film .actions, .copy--center .actions { justify-content: center; }
 
 .cue {
-  position: absolute; left: 50%; bottom: max(30px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: max(30px, env(safe-area-inset-bottom)); translate: -50% 0; white-space: nowrap;
   display: grid; justify-items: center; gap: 12px; text-decoration: none;
   font-size: 11px; letter-spacing: 0.24em; text-transform: uppercase; color: var(--cream-2);
   transition: opacity 0.8s ease;
@@ -519,7 +519,7 @@ html:not(.js) .beats { position: static; }
 /* One Love Bitcoin: the words sit in the letterbox bars, like a film's title and subtitles. */
 .ch--film .ch__stage { padding: 0; }
 .copy--film {
-  --lb: max(calc((100lvh - 100vw / 2.39) / 2), 11lvh);
+  --lb: max(calc((100lvh - 100vw / 2.76) / 2), 11lvh);
   position: absolute; inset: 0 0 auto; height: 100lvh; max-width: none; margin: 0; align-self: stretch;
   display: grid; grid-template-rows: var(--lb) 1fr var(--lb); text-align: center;
 }
@@ -536,9 +536,24 @@ html:not(.js) .beats { position: static; }
 .stats--film dd { margin: 0; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; }
 .copy--film .body { margin: 0; font-size: 13.5px; max-width: 46ch; color: var(--cream-3); }
 .copy--film .actions { margin: 0; }
+@media (min-width: 761px) and (orientation: landscape) {
+  .lb--top { align-content: end; padding: 0 var(--pad) 14px; }
+  .copy--film .lb--top .display { max-width: none; white-space: nowrap; font-size: clamp(18px, 1.9vw, 30px); }
+}
 @media (max-width: 760px), (orientation: portrait) {
   .lb--top { padding-top: calc(var(--bar) + 2px); align-content: start; }
   .lb--bottom { grid-template-columns: 1fr; justify-items: center; gap: 10px; align-content: end; padding-bottom: max(18px, env(safe-area-inset-bottom)); }
   .lb__facts { justify-items: center; text-align: center; }
-  .stats--film { justify-content: center; }
+  .stats--film { justify-content: center; flex-wrap: nowrap; gap: 8px 18px; }
+  .stats--film dt { font-size: 22px; }
+  .stats--film dd { font-size: 10px; }
+  .copy--film .body { display: none; }
+}
+/* Phones: fewer words, so the film carries each chapter. */
+@media (max-width: 700px), (orientation: portrait) {
+  #mission .body, #flash .body, #atoll .body { display: none; }
+  .ch--pillars .copy > .display { display: none; }
+  .press ul { display: flex; justify-content: center; gap: 10px; }
+  .press a { padding: 10px 16px; border-radius: 999px; }
+  .press span { display: none; }
 }

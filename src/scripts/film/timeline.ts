@@ -11,6 +11,7 @@ export interface Key {
   sunAz: number; // degrees, 0 = -Z, 90 = +X
   sunSize: number; // angular radius scale (1 = default disk)
   sunDisk: number; // brightness of the sun's disk near the horizon (it rises with the sun)
+  envLift: number; // soft studio light that only reflections see, so the gold reads as gold in dim light
   sunColor: string;
   sunInt: number;
   moon: number;
@@ -57,6 +58,7 @@ const base: Key = {
   sunAz: -13,
   sunSize: 1,
   sunDisk: 12,
+  envLift: 0.6,
   sunColor: '#ffb347',
   sunInt: 1.25,
   moon: 0,
@@ -127,6 +129,7 @@ export const KEYS: Key[] = [
   // 1 · Morning: the loop of sats lights up around the island.
   k({
     name: 'Morning',
+    envLift: 0.45,
     clock: 505,
     sunEl: 22,
     sunAz: 38,
@@ -155,6 +158,7 @@ export const KEYS: Key[] = [
   // 2 · Late morning, from above: the island is a coin.
   k({
     name: 'Late morning',
+    envLift: 0.22,
     clock: 640,
     sunEl: 44,
     sunAz: 150,
@@ -185,6 +189,7 @@ export const KEYS: Key[] = [
   // 3 · Afternoon: a storm builds over the sea.
   k({
     name: 'Storm',
+    envLift: 0.42,
     clock: 880,
     sunEl: 38,
     sunAz: 70,
@@ -216,6 +221,7 @@ export const KEYS: Key[] = [
   // 4 · The strike. Lightning charges the lagoon; the loop turns electric.
   k({
     name: 'Storm',
+    envLift: 0.42,
     clock: 920,
     sunEl: 36,
     sunAz: 72,
@@ -250,6 +256,7 @@ export const KEYS: Key[] = [
   // 5 · Sunset, letterboxed: One Love Bitcoin.
   k({
     name: 'Sunset',
+    envLift: 0.42,
     clock: 1085,
     sunEl: 0.3,
     sunAz: 92,
@@ -285,6 +292,7 @@ export const KEYS: Key[] = [
   // 6 · Blue hour: Atoll, an exploded stack of glass above the lagoon.
   k({
     name: 'Blue hour',
+    envLift: 0.55,
     clock: 1125,
     sunEl: -4.5,
     sunAz: 104,
@@ -321,6 +329,7 @@ export const KEYS: Key[] = [
 // 7–10 · Night: four beacons for the four pillars, one at a time.
 const NIGHT: Partial<Key> = {
   name: 'Night',
+  envLift: 0.16,
   sunEl: -26,
   sunAz: 120,
   sunColor: '#9fb4ff',
@@ -374,12 +383,13 @@ KEYS.push(
     fov: 40,
     shift: 0,
     coin: 1,
-    lagoonGlow: 0.6,
+    lagoonGlow: 0.34,
     sats: 1,
     satsSpeed: 0.5,
     beacons: [1, 1, 1, 1],
-    bloom: 1.15,
-    tall: 0,
+    bloom: 0.95,
+    // On phones the island sits low so the words above it stay clear of the coin.
+    tall: -0.24,
   }),
 );
 
@@ -408,6 +418,7 @@ export interface Sampled {
   sunAz: number;
   sunSize: number;
   sunDisk: number;
+  envLift: number;
   sunColor: V3;
   sunInt: number;
   moon: number;
@@ -479,7 +490,7 @@ function catmull(p0: V3, p1: V3, p2: V3, p3: V3, t: number): V3 {
 }
 
 const NUMERIC: Array<keyof Key> = [
-  'clock', 'sunEl', 'sunAz', 'sunSize', 'sunDisk', 'sunInt', 'moon', 'clouds', 'cloudDark', 'stars', 'fog', 'exposure',
+  'clock', 'sunEl', 'sunAz', 'sunSize', 'sunDisk', 'envLift', 'sunInt', 'moon', 'clouds', 'cloudDark', 'stars', 'fog', 'exposure',
   'sat', 'waves', 'bio', 'fov', 'shift', 'tall', 'islandGlow', 'lagoonGlow', 'caustics', 'coin', 'sats', 'satsSpeed',
   'electric', 'rain', 'storm', 'letterbox', 'stack', 'explode', 'bloom', 'rays', 'grain',
 ];

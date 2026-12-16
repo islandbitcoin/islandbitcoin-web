@@ -226,7 +226,7 @@ export class Post {
         col *= mix(0.62, 1.0, vig);
         float n = hash12(uv * uRes + fract(uTime * 7.31) * 517.0) - 0.5;
         col += n * uGrain;
-        float bar = uLetterbox * (uAspect >= 1.0 ? max(0.11, (1.0 - uAspect / 2.39) * 0.5) : 0.17);
+        float bar = uLetterbox * (uAspect >= 1.0 ? max(0.11, (1.0 - uAspect / 2.76) * 0.5) : 0.17);
         float edge = 1.5 / uRes.y;
         float lb = smoothstep(bar - edge, bar + edge, uv.y) * smoothstep(bar - edge, bar + edge, 1.0 - uv.y);
         col *= lb;

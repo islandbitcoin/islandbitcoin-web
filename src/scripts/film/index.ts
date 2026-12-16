@@ -86,6 +86,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     uSunColor: { value: new THREE.Color() },
     uSunSize: { value: 0.99955 },
     uSunDisk: { value: 12 },
+    uEnvLift: { value: 0.8 },
     uMoonDir: { value: dirFrom(30, 205, new THREE.Vector3()) },
     uMoon: { value: 0 },
     uZenith: { value: new THREE.Color() },
@@ -116,7 +117,14 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
              float glow = pow(max(mu, 0.0), 260.0) * 0.5;
              vec4 cl = cloudLayer(d);
              gl_FragColor = vec4(uSunColor * (disk * 2.6 + glow) * (1.0 - cl.a * 0.94) * smoothstep(0.0, 0.01, d.y), 1.0);`
-          : `gl_FragColor = vec4(clamp(skyColor(d, ${mode === 'dome' ? '1.0' : '0.0'}), 0.0, 400.0), 1.0);`
+          : mode === 'env'
+            ? `vec3 c = skyColor(d, 0.0);
+               // A soft studio band that only reflections see: the gold always has light to show.
+               float band = exp(-pow((d.y - 0.16) / 0.24, 2.0)) + 0.35 * smoothstep(-0.1, 0.7, d.y);
+               vec3 warm = mix(vec3(1.0, 0.93, 0.82), normalize(uSunColor + 1e-3) * 1.6, 0.5);
+               c += warm * band * uEnvLift;
+               gl_FragColor = vec4(clamp(c, 0.0, 400.0), 1.0);`
+            : `gl_FragColor = vec4(clamp(skyColor(d, 1.0), 0.0, 400.0), 1.0);`
       }
     }`;
   const skyVert = /* glsl */ `
@@ -296,6 +304,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     sky.uSunColor.value.setRGB(...s.sunColor);
     sky.uSunSize.value = Math.cos(0.03 * s.sunSize);
     sky.uSunDisk.value = s.sunDisk;
+    sky.uEnvLift.value = s.envLift;
     sky.uZenith.value.setRGB(...s.zenith);
     sky.uHorizon.value.setRGB(...s.horizon);
     sky.uGlow.value.setRGB(...s.glow);
@@ -346,6 +355,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
       s.uClouds.value.toFixed(2),
       s.uStars.value.toFixed(2),
       s.uMoon.value.toFixed(2),
+      s.uEnvLift.value.toFixed(2),
     ].join('|');
     if (!force && (stamp === envStamp || now - envAt < 0.12)) return;
     envStamp = stamp;

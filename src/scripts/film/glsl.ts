@@ -41,6 +41,7 @@ uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform float uSunSize;
 uniform float uSunDisk;
+uniform float uEnvLift;
 uniform vec3 uMoonDir;
 uniform float uMoon;
 uniform vec3 uZenith;

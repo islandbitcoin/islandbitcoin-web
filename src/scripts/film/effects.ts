@@ -291,7 +291,9 @@ export function createLightning() {
         vSide = aSide;
         vT = aT;
         vI = aI;
-        gl_Position = projectionMatrix * viewMatrix * vec4(position + s * aSide * uWidth * aW, 1.0);
+        // Wider with distance, so a far strike still reads as a bolt on a phone.
+        float grow = 0.55 + length(cameraPosition - position) * 0.013;
+        gl_Position = projectionMatrix * viewMatrix * vec4(position + s * aSide * uWidth * aW * grow, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
@@ -303,8 +305,8 @@ export function createLightning() {
       void main() {
         if (vT > uReveal) discard;
         float x = abs(vSide);
-        float core = exp(-x * x * 120.0);
-        float glow = exp(-x * x * 7.0);
+        float core = exp(-x * x * 46.0);
+        float glow = exp(-x * x * 4.5);
         vec3 col = vec3(0.88, 0.92, 1.0) * core * 16.0 + vec3(0.42, 0.56, 1.0) * glow * 0.9;
         gl_FragColor = vec4(col * vI * uIntensity, 1.0);
       }
@@ -321,6 +323,7 @@ export function createLightning() {
   const bolts: Bolt[] = [];
   let lastStrike = -10;
   let heroDone = false;
+  let count = 0;
   const shock = new THREE.Vector4(0, 0, 99, 0);
   let shockBorn = -99;
   let flash = 0;
@@ -379,16 +382,25 @@ export function createLightning() {
         } else if (activity < 0.2) {
           heroDone = false;
         }
-        const gap = 2.6 + (1 - activity) * 4 + rnd() * 2.2;
+        const gap = 2.2 + (1 - activity) * 4 + rnd() * 1.4;
         if (activity > 0.35 && now - lastStrike > gap) {
-          const fwd = new THREE.Vector3();
-          camera.getWorldDirection(fwd);
-          const az = Math.atan2(fwd.z, fwd.x) + (rnd() - 0.5) * 1.3;
-          const d = 70 + rnd() * 140;
-          const cp = camera.position;
-          const to: P3 = [cp.x + Math.cos(az) * d, 0, cp.z + Math.sin(az) * d];
-          const from: P3 = [to[0] + (rnd() - 0.5) * 40, 130 + rnd() * 60, to[2] + (rnd() - 0.5) * 40];
-          strike(now, from, to, 0.55 + rnd() * 0.25, 4 + Math.floor(rnd() * 4));
+          count++;
+          // Every third strike in the heart of the storm hits the island again.
+          if (activity > 0.72 && count % 3 === 0) {
+            strike(now, [6 + rnd() * 8, 150, -30 - rnd() * 8], [0, -0.2, 0.4], 0.9, 7);
+          } else {
+            const fwd = new THREE.Vector3();
+            camera.getWorldDirection(fwd);
+            // Keep strikes inside the frame: a phone's view is narrow.
+            const pc = camera as THREE.PerspectiveCamera;
+            const half = Math.atan(Math.tan((pc.fov * Math.PI) / 360) * pc.aspect);
+            const az = Math.atan2(fwd.z, fwd.x) + (rnd() - 0.5) * half * 1.5;
+            const d = 60 + rnd() * 100;
+            const cp = camera.position;
+            const to: P3 = [cp.x + Math.cos(az) * d, 0, cp.z + Math.sin(az) * d];
+            const from: P3 = [to[0] + (rnd() - 0.5) * 40, 130 + rnd() * 60, to[2] + (rnd() - 0.5) * 40];
+            strike(now, from, to, 0.55 + rnd() * 0.25, 4 + Math.floor(rnd() * 4));
+          }
         }
       }
       let f = 0;
@@ -447,15 +459,18 @@ function glowTexture() {
 export function createBeacons() {
   const group = new THREE.Group();
   const glow = glowTexture();
-  const beamGeo = new THREE.CylinderGeometry(1.9, 0.32, 150, 32, 1, true);
+  const beamGeo = new THREE.CylinderGeometry(4.2, 0.85, 150, 32, 1, true);
   beamGeo.translate(0, 75, 0);
+  // A wide, faint sleeve around each beam: light scattered in the night air.
+  const hazeGeo = new THREE.CylinderGeometry(12, 2.6, 150, 32, 1, true);
+  hazeGeo.translate(0, 75, 0);
   const items = BEACON_ANGLES.map((deg, i) => {
     const a = (deg * Math.PI) / 180;
     const rc = ringCenter(a);
     const h = islandHeight(rc, a).h;
     const base = new THREE.Vector3(Math.cos(a) * rc, h + 0.1, Math.sin(a) * rc);
     const color = new THREE.Color(BEACON_COLORS[i]);
-    const uniforms = { uColor: { value: color.clone() }, uI: { value: 0 }, uTime: { value: 0 }, uSeed: { value: i * 1.7 } };
+    const uniforms = { uColor: { value: color.clone() }, uI: { value: 0 }, uTime: { value: 0 }, uSeed: { value: i * 1.7 }, uK: { value: 1.6 }, uP: { value: 1.5 } };
     const beam = new THREE.Mesh(
       beamGeo,
       new THREE.ShaderMaterial({
@@ -477,17 +492,19 @@ export function createBeacons() {
           uniform float uI;
           uniform float uTime;
           uniform float uSeed;
+          uniform float uK;
+          uniform float uP;
           varying vec3 vW;
           varying vec3 vNw;
           varying float vY;
           void main() {
             vec3 V = normalize(cameraPosition - vW);
-            float edge = pow(abs(dot(normalize(vNw), V)), 2.2);
+            float edge = pow(abs(dot(normalize(vNw), V)), uP);
             float fall = exp(-vY * 4.2) * 0.9 + 0.1 * (1.0 - vY);
             float streak = 0.72 + 0.28 * sin(vY * 90.0 - uTime * 5.0 + uSeed * 3.0);
             float base = smoothstep(0.0, 0.004, vY);
             vec3 c = mix(uColor, vec3(1.0), 0.25 * exp(-vY * 30.0));
-            gl_FragColor = vec4(c * edge * fall * streak * base * uI * 2.2, 1.0);
+            gl_FragColor = vec4(c * edge * fall * streak * base * uI * uK, 1.0);
           }
         `,
         transparent: true,
@@ -499,6 +516,11 @@ export function createBeacons() {
     beam.position.copy(base);
     beam.renderOrder = 8;
     beam.layers.enable(1);
+    const hazeUniforms = { ...uniforms, uK: { value: 0.32 }, uP: { value: 1.0 }, uI: { value: 0 } };
+    const haze = new THREE.Mesh(hazeGeo, (beam.material as THREE.ShaderMaterial).clone());
+    (haze.material as THREE.ShaderMaterial).uniforms = hazeUniforms;
+    haze.position.copy(base);
+    haze.renderOrder = 8;
     const sprite = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: glow, color: color.clone().multiplyScalar(3), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }),
     );
@@ -508,8 +530,8 @@ export function createBeacons() {
     sprite.layers.enable(1);
     const light = new THREE.PointLight(color, 0, 45, 1.7);
     light.position.copy(base).add(new THREE.Vector3(0, 2.2, 0));
-    group.add(beam, sprite, light);
-    return { beam, sprite, light, uniforms, base, color };
+    group.add(beam, haze, sprite, light);
+    return { beam, haze, hazeUniforms, sprite, light, uniforms, base, color };
   });
   return {
     group,
@@ -520,7 +542,9 @@ export function createBeacons() {
         const flick = 1 + 0.04 * Math.sin(time * 7.3 + i * 2.1);
         it.uniforms.uI.value = v * flick;
         it.uniforms.uTime.value = time;
+        it.hazeUniforms.uI.value = v * flick;
         it.beam.visible = v > 0.003;
+        it.haze.visible = v > 0.003;
         it.sprite.visible = v > 0.003;
         (it.sprite.material as THREE.SpriteMaterial).opacity = Math.min(v, 1);
         it.light.intensity = v * 260;
