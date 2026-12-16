@@ -324,7 +324,9 @@ export function createCascade(renderer: THREE.WebGLRenderer, quality: SetQuality
     { p: -0.4, cam: [first.x + 1.9, first.base + 1.0, first.z + 3.0], look: [first.x + 0.75, first.base + 0.05, first.z], fov: 32, focus: 3.3, aperture: 0.42, shift: 0.1, tall: 0.04 },
     { p: -0.1, cam: [1.5, 2.5, 8.0], look: [0.35, 1.45, 0], fov: 34, focus: 8.0, aperture: 0.22, shift: 0.3, tall: 0.12 },
     { p: 0.22, cam: [1.3, 2.9, 9.6], look: [0.4, 1.3, 0], fov: 34, focus: 9.6, aperture: 0.14, shift: 0.3, tall: 0.12 },
-    { p: 0.62, cam: [0.5, 5.2, 12.4], look: [0.4, 1.2, 0], fov: 32, focus: 13, aperture: 0.06, shift: 0, tall: 0 },
+    // Down into the last bowl until its gold fills the frame; the night island's gold ₿ comes up out of it.
+    { p: 0.42, cam: [1.85, 3.22, 0.65], look: [1.85, 1.15, -0.1], fov: 40, focus: 2.2, aperture: 0.08, shift: 0, tall: 0 },
+    { p: 0.62, cam: [1.85, 1.86, 0.16], look: [1.85, 1.15, -0.1], fov: 40, focus: 0.75, aperture: 0.1, shift: 0, tall: 0 },
   ];
 
   const hit = new THREE.Vector3();

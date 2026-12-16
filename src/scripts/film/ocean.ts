@@ -56,6 +56,7 @@ export function createOcean(
     uBio: { value: 0 },
     uFogDensity: { value: 0.0016 },
     uShock: { value: new THREE.Vector4(0, 0, 99, 0) },
+    uPanHole: { value: 0 },
     uSunUp: { value: 1 },
   };
 
@@ -118,6 +119,7 @@ export function createOcean(
       uniform float uBio;
       uniform float uFogDensity;
       uniform vec4 uShock;
+      uniform float uPanHole;
       uniform float uSunUp;
       varying vec3 vW;
       varying vec3 vN;
@@ -148,6 +150,8 @@ float sparks(vec2 p, float t) {
 }
 void main() {
         vec2 sr = shoreRadii(vW.xz);
+        // When the island becomes a pan the sea closes round its skirt.
+        sr.x = mix(sr.x, 13.3, uPanHole);
         float r = length(vW.xz);
         if (r < sr.x - 0.6) discard;
 

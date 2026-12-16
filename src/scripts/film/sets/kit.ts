@@ -366,3 +366,109 @@ vec3 causticLight(vec2 p, float t) {
   // a slight split of colour at the edges, as light through moving water has
   return vec3(caustics(p + 0.035, t), caustics(p, t), caustics(p - 0.035, t));
 }`;
+
+// ---- palms: a tapered, ringed trunk and drooping fronds cut into leaflets (in their shadows too)
+export const LEAF = /* glsl */ `
+varying vec2 vLeaf;
+void leafCut() {
+  float u = vLeaf.x;
+  float v = abs(vLeaf.y - 0.5) * 2.0;
+  float env = pow(sin(clamp(u, 0.0, 1.0) * 3.14159), 0.55) * (1.0 - u * 0.25);
+  float strip = fract(u * 34.0 - v * 2.6);
+  bool rib = v < 0.035;
+  if (!rib && (v > env || strip > 0.62)) discard;
+}`;
+
+export function frondGeometry() {
+  const L = 3.3;
+  const W = 1.15;
+  const NU = 16;
+  const NV = 6;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i <= NU; i++) {
+    const u = i / NU;
+    for (let j = 0; j <= NV; j++) {
+      const v = j / NV;
+      const z = (v - 0.5) * W;
+      const x = u * L;
+      const y = 0.75 * u * L * 0.35 - 1.55 * u * u - Math.abs(z) * 0.45 * u;
+      pos.push(x, y, z);
+      uv.push(u, v);
+    }
+  }
+  for (let i = 0; i < NU; i++)
+    for (let j = 0; j < NV; j++) {
+      const a = i * (NV + 1) + j;
+      const b = a + NV + 1;
+      idx.push(a, a + 1, b, b, a + 1, b + 1);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+export function leafy<T extends THREE.Material>(m: T) {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vLeaf;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLeaf = uv;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${LEAF}`).replace('void main() {', 'void main() {\n  leafCut();');
+  };
+  m.customProgramCacheKey = () => 'ib-leaf-' + m.type;
+  return m;
+}
+
+/** A steel pan's playing surface in pan units (radius PAN_R): note rings, grooves, hammer dimples. */
+export const PAN_R = 0.29;
+export const PAN_DEPTH = 0.105;
+export const PAN_FIELD = /* glsl */ `
+struct Pan { float h; float id; float e; float groove; };
+vec2 panHash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+float dimple(vec2 x) {
+  vec2 n = floor(x);
+  vec2 f = fract(x);
+  float d1 = 8.0;
+  for (int j = -1; j <= 1; j++)
+  for (int i = -1; i <= 1; i++) {
+    vec2 g = vec2(float(i), float(j));
+    vec2 r = g + panHash(n + g) * 0.8 + 0.1 - f;
+    d1 = min(d1, dot(r, r));
+  }
+  return d1;
+}
+void noteRing(float r, float th, float n, float rc, float a, float b, float off, float base, inout Pan pn) {
+  float seg = 6.2831853 / n;
+  float k = floor((th - off) / seg + 0.5);
+  float dth = th - (off + k * seg);
+  float e = length(vec2((r - rc) / a, (r * dth) / b));
+  if (e < pn.e) { pn.e = e; pn.id = base + mod(k + n, n); }
+}
+Pan panField(vec2 q) {
+  Pan pn;
+  pn.e = 9.0; pn.id = -1.0; pn.h = 0.0; pn.groove = 0.0;
+  float r = length(q);
+  float th = atan(q.y, q.x);
+  noteRing(r, th, 12.0, 0.232, 0.046, 0.043, 0.0, 0.0, pn);
+  noteRing(r, th, 12.0, 0.150, 0.030, 0.030, 0.2618, 12.0, pn);
+  noteRing(r, th, 5.0, 0.066, 0.029, 0.027, 0.6283, 24.0, pn);
+  float e = pn.e;
+  float inside = step(e, 1.0);
+  float dome = (1.0 - e * e) * inside * 0.0019;
+  float g = exp(-pow((e - 1.08) / 0.055, 2.0));
+  pn.groove = g;
+  float dz = dimple(q * 105.0);
+  float hammer = dz * mix(0.00028, 0.00005, inside);
+  float shoulder = smoothstep(0.268, 0.29, r) * 0.004;
+  pn.h = dome - g * 0.0026 + hammer + shoulder;
+  return pn;
+}
+`;

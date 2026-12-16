@@ -184,6 +184,7 @@ export class Post {
       uniform float uAspect;
       uniform float uGlow;
       uniform vec3 uGlowColor;
+      uniform float uMatch;
       varying vec2 vUv;
       void main() {
         vec3 a = texture2D(tA, vUv).rgb;
@@ -194,9 +195,14 @@ export class Post {
         float edge = uMix * 1.75;
         float m = 1.0 - smoothstep(edge - 0.32, edge, r + n);
         float rim = exp(-pow((r + n - (edge - 0.16)) / 0.09, 2.0)) * (1.0 - smoothstep(0.85, 1.0, uMix)) * smoothstep(0.0, 0.08, uMix);
+        // A match cut: the shots line up, so the new world simply rises through the old, brightest first.
+        float lb = clamp(dot(b, vec3(0.3, 0.55, 0.15)), 0.0, 2.0);
+        float md = smoothstep(0.0, 1.0, clamp(uMix * 1.5 - 0.25 + (lb - 0.4) * 0.3, 0.0, 1.0));
+        m = mix(m, md, uMatch);
+        float g = uGlow * (1.0 - uMatch);
         vec3 c = mix(a, b, m);
-        c += uGlowColor * rim * uGlow;
-        c *= 1.0 + uGlow * 0.6 * sin(3.14159 * clamp(uMix, 0.0, 1.0));
+        c += uGlowColor * rim * g;
+        c *= 1.0 + g * 0.6 * sin(3.14159 * clamp(uMix, 0.0, 1.0));
         gl_FragColor = vec4(c, 1.0);
       }`,
       {
@@ -207,6 +213,7 @@ export class Post {
         uAspect: { value: 1 },
         uGlow: { value: 1 },
         uGlowColor: { value: new THREE.Color(1, 0.7, 0.35) },
+        uMatch: { value: 0 },
       },
       geo,
     );
@@ -435,7 +442,7 @@ export class Post {
   }
 
   // Blend slot A into slot B through an iris; the result lands in hdr for the usual finish.
-  mix(m: number, center: THREE.Vector2, glow: number, glowColor: THREE.Color) {
+  mix(m: number, center: THREE.Vector2, glow: number, glowColor: THREE.Color, match = 0) {
     const p = this.mixPass;
     p.u.tA.value = this.slots[0].texture;
     p.u.tB.value = this.slots[1].texture;
@@ -444,6 +451,7 @@ export class Post {
     p.u.uAspect.value = this.w / this.h;
     p.u.uGlow.value = glow;
     p.u.uGlowColor.value.copy(glowColor);
+    p.u.uMatch.value = match;
     p.render(this.renderer, this.hdr);
   }
 

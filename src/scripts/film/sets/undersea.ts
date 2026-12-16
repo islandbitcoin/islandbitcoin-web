@@ -497,8 +497,9 @@ export function createUndersea(_renderer: THREE.WebGLRenderer, quality: SetQuali
   scene.add(sunU, new THREE.HemisphereLight(0x4fb7c7, 0x0b2a2c, 0.9));
 
   const SHOTS: Shot[] = [
-    { p: -0.66, cam: [0, -9.6, 16], look: [1.6, 0, 10.2], fov: 50, focus: 11, aperture: 0.02, shift: 0, tall: 0 },
-    { p: -0.48, cam: [0.3, -9.4, 15.2], look: [1.2, -0.5, 9.4], fov: 48, focus: 11, aperture: 0.03, shift: 0, tall: 0 },
+    // Looking straight up at the sun through the surface, where the jewel's white light just was.
+    { p: -0.66, cam: [0, -9.6, 16], look: [1.6, -0.2, 13], fov: 50, focus: 11, aperture: 0.02, shift: 0, tall: 0 },
+    { p: -0.46, cam: [0.3, -9.4, 15.2], look: [1.8, -0.4, 12.1], fov: 48, focus: 11, aperture: 0.03, shift: 0, tall: 0 },
     { p: -0.26, cam: [2.2, -7.4, 8.2], look: [0.3, -10.4, -4], fov: 38, focus: 11, aperture: 0.16, shift: 0.26, tall: 0.1 },
     { p: 0.02, cam: [2.4, -10.3, 3.2], look: [0.2, -10.9, -8], fov: 36, focus: 7.5, aperture: 0.34, shift: 0.3, tall: 0.12 },
     { p: 0.3, cam: [0.8, -10.9, -14], look: [0, -10.8, -40], fov: 36, focus: 9, aperture: 0.3, shift: 0.28, tall: 0.1 },

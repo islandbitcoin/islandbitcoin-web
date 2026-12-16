@@ -22,6 +22,11 @@ Asset paths are relative, so the build works from any folder. `public/` is copie
 - `src/scripts/home.ts`: entry for the home page. It splits headlines into words for the
   reveals, maps the scroll position to a point in the day, drives chapter and beat states,
   the header clock and the Atoll labels, and loads the film after first paint.
+- `src/scripts/nav.ts`: ways to move besides scrolling. Swipe left and right, arrow and page
+  keys, a glass dock (previous, play, next) and the chapter rail all travel to the next
+  scene with an eased scroll; play walks the film on its own until touched.
+- `src/scripts/sound.ts`: an optional score, off until the dock's sound button is pressed.
+  It loads on that press and plays the film's `ib:cue` events (lightning strikes, pan notes).
 - `src/styles/site.css`: one stylesheet for every page.
 
 ## The film (`src/scripts/film/`)
@@ -33,18 +38,25 @@ One continuous real-time scene, built with three.js and loaded as its own chunk.
   Catmull-Rom spline through the keyframes.
 - `glsl.ts`: shared shader code. An analytic sky (gradient, sun and moon, clouds, stars)
   used by the dome, the reflections and the environment capture, plus AgX tone mapping.
-- `island.ts`: the gold atoll, the lagoon, its floor and the bitcoin coin. The lagoon is two
-  passes (a tint, then the surface) and the coin shows only when seen from above.
+- `island.ts`: a ring of cliffs round a lagoon with a ₿-shaped island in it: jungle,
+  palms, villages, waterfalls. The ₿ is a signed-distance map baked at load. Between keys 6
+  and 6.5 the island lifts out of the sea and morphs into a steel pan (the panyard's hero
+  pan scaled by `PAN_K`): cliffs to skirt, clifftop to rim, lagoon and ₿ to the bowl.
+- `logos.ts`: the Flash wordmark in glossy tubes, lit by the storm's hero strike, and the
+  One Love Bitcoin emblem (a NASA Blue Marble Earth in a ring of fire, a spinning gold ₿,
+  chrome lettering) over the sunset.
 - `ocean.ts`: Gerstner waves on a polar grid, a planar mirror reflection, reef colour,
   foam, the lightning shock ring and night sparks.
 - `effects.ts`: lightning, rain, the ring of sats and the four beacons.
 - `stack.ts`: the four glass layers of the Atoll chapter.
 - `post.ts`: HDR bloom, light shafts, chromatic aberration, a lens streak, AgX, grain and
   the letterbox. It also does depth of field (a single-pass bokeh at half resolution, read
-  from the depth of the HDR target) and the iris that blends one world into the next.
+  from the depth of the HDR target) and the match dissolve that blends one world into the
+  next, brightest parts first.
 - `sets/`: the four pillars, each its own world with its own scene, camera, light and lens.
-  `panyard.ts` (Community: chrome steelpans in a ring at night), `solar.ts` (Energy and
-  mining: a chrome solar flower on a palm islet at noon), `undersea.ts` (Infrastructure:
+  `panyard.ts` (Community: chrome steelpans in a ring at night, a player at each, sticks
+  timed to every note), `solar.ts` (Energy and
+  mining: a solar flower on a palm islet at noon, chrome petals with solar-cell faces), `undersea.ts` (Infrastructure:
   two cables across a sunlit seabed, a repeater station, a school of fish) and `cascade.ts`
   (Foundation: glass bowls passing liquid gold in a white studio). `kit.ts` holds what they
   share: the `FilmSet` contract, shot sampling and framing, the planar mirror, sky and
@@ -53,7 +65,9 @@ One continuous real-time scene, built with three.js and loaded as its own chunk.
 - `index.ts`: renderer, quality tiers (`?q=high|medium|low`), adaptive resolution, the
   environment capture, the render loop and the debug hooks used for stills. Between
   scroll keys 6.5 and 10.5 it renders the pillar worlds in place of the island; at each
-  edge it renders both sides and irises from the outgoing world's hero.
+  edge it renders both sides and dissolves between shots composed to line up: the island
+  pan into the hero pan, the ring of pans into the islet, the jewel into the sun seen from
+  under water, the gold-filled bowl into the night island's gold ₿.
 
 Quality starts from the device (memory, cores, screen) and steps down while frames run
 slow. Without WebGL 2, with `prefers-reduced-motion`, or with data saver on, the home page

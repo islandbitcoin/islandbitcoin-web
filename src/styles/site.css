@@ -122,6 +122,8 @@ h1, h2, h3 { margin: 0; font-weight: inherit; }
   opacity: 0; transition: opacity 0.45s var(--ease);
 }
 .menu.is-open { opacity: 1; }
+/* The display above would otherwise beat the hidden attribute and leave an invisible layer over every link. */
+.menu[hidden] { display: none; }
 .menu nav { display: grid; gap: 4px; }
 .menu a {
   display: flex; align-items: baseline; gap: 16px; text-decoration: none;
@@ -433,16 +435,145 @@ body[data-chapter='energy'] .film__scrim { opacity: 0.25; }
 @keyframes pulse { 50% { opacity: 0.35; } }
 
 /* Finale */
-.press { margin-top: 54px; }
-.press ul { list-style: none; margin: 18px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; text-align: left; }
-.press a {
-  display: grid; gap: 6px; height: 100%; padding: 16px 18px; border-radius: 18px; text-decoration: none;
-  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1);
-  transition: background 0.4s, transform 0.5s var(--ease), border-color 0.4s;
+.ch--updates .copy--center { max-width: min(100%, 60rem); }
+.ch--updates .display { max-width: 46rem; margin-left: auto; margin-right: auto; }
+.press { margin-top: clamp(30px, 5.4vh, 52px); }
+.press__title {
+  position: relative; isolation: isolate; width: fit-content; margin-inline: auto;
+  font-size: clamp(32px, 3.6vw, 52px); line-height: 1.04; letter-spacing: -0.042em; font-weight: 700; color: #fffaf0; text-wrap: balance;
+  text-shadow: 0 2px 34px rgba(6, 4, 24, 0.85), 0 1px 3px rgba(6, 4, 24, 0.7);
 }
-.press a:hover { background: rgba(255, 255, 255, 0.09); transform: translateY(-3px); border-color: rgba(255, 217, 138, 0.4); }
-.press b { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
-.press span { font-size: 13px; line-height: 1.45; color: var(--cream-2); }
+/* A pool of night behind the title so it reads over the island's glow. */
+.press__title::before {
+  content: ""; position: absolute; inset: -55% -38%; z-index: -1; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(5, 4, 18, 0.82), rgba(5, 4, 18, 0.5) 55%, rgba(5, 4, 18, 0));
+}
+.press__grid {
+  list-style: none; margin: clamp(14px, 2.2vh, 22px) 0 0; padding: 0;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+}
+/* Dark glass tiles with a soft rim light. Tiles without a confirmed link carry data-link-pending and no href. */
+.press__card {
+  position: relative; isolation: isolate; height: 100%;
+  display: grid; align-content: start; justify-items: center; gap: 12px;
+  padding: 20px 16px 17px; border-radius: 20px; text-align: center; text-decoration: none;
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.02) 46%, rgba(255, 255, 255, 0.06)), rgba(9, 7, 28, 0.62);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(255, 255, 255, 0.05), 0 18px 44px rgba(0, 0, 0, 0.38);
+  transition: transform 0.5s var(--ease), box-shadow 0.5s var(--ease);
+}
+.press__card::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: linear-gradient(140deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.08) 30%, rgba(255, 255, 255, 0.02) 62%, rgba(255, 217, 138, 0.38));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+.press__card[href]:hover {
+  transform: translateY(-3px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), inset 0 -1px 0 rgba(255, 255, 255, 0.06), 0 24px 54px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 217, 138, 0.28);
+}
+.press__card span { font-size: 13px; line-height: 1.45; color: var(--cream-2); text-wrap: balance; }
+/* Each logo is a polished chrome plate: the file is the mask, a metal gradient is the fill and a
+   band of light sweeps across it. The sweeps are staggered from card to card. */
+.press__logo {
+  position: relative; display: block; width: 100%; height: 52px;
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.6)) drop-shadow(0 0 14px rgba(255, 238, 205, 0.2));
+}
+/* Logos share one row height, so the captions line up; --h sets each logo's own size. */
+.press__logo::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 50%; height: var(--h, 30px); translate: 0 -50%;
+  background:
+    linear-gradient(112deg, transparent 36%, rgba(255, 255, 255, 0.35) 44%, rgba(255, 255, 255, 0.98) 49%, rgba(255, 236, 200, 0.9) 51%, rgba(255, 255, 255, 0.35) 56%, transparent 64%) no-repeat,
+    linear-gradient(180deg, #ffffff 0%, #eef0f5 26%, #a9aebb 46%, #6c7180 52%, #b9bfca 64%, #f2f4f8 84%, #ffffff 100%);
+  background-size: 300% 100%, 100% 100%;
+  background-position: 150% 0, 0 0;
+  -webkit-mask-position: center; -webkit-mask-size: contain; -webkit-mask-repeat: no-repeat;
+  mask-position: center; mask-size: contain; mask-repeat: no-repeat;
+  animation: plate 6.4s linear infinite;
+  animation-delay: calc(var(--n, 0) * 0.42s);
+}
+@keyframes plate { 0%, 52% { background-position: 150% 0, 0 0; } 84%, 100% { background-position: -50% 0, 0 0; } }
+body:not([data-chapter='updates']) .press__logo::before { animation-play-state: paused; }
+.press__grid li:nth-child(2) .press__logo { --n: 1; }
+.press__grid li:nth-child(3) .press__logo { --n: 2; }
+.press__grid li:nth-child(4) .press__logo { --n: 3; }
+.press__grid li:nth-child(5) .press__logo { --n: 4; }
+.press__grid li:nth-child(6) .press__logo { --n: 5; }
+.press__logo--forbes { --h: 27px; }
+.press__logo--breez { --h: 32px; }
+.press__logo--blink { --h: 30px; }
+.press__logo--btc { --h: 25px; }
+.press__logo--hrf { --h: 33px; }
+.press__logo--abc { --h: 52px; }
+.press__logo--forbes::before { -webkit-mask-image: url('../press/forbes.svg'); mask-image: url('../press/forbes.svg'); }
+.press__logo--breez::before { -webkit-mask-image: url('../press/breez.svg'); mask-image: url('../press/breez.svg'); }
+.press__logo--blink::before { -webkit-mask-image: url('../press/blink.svg'); mask-image: url('../press/blink.svg'); }
+.press__logo--btc::before { -webkit-mask-image: url('../press/btc.svg'); mask-image: url('../press/btc.svg'); }
+.press__logo--abc::before { -webkit-mask-image: url('../press/afrobitcoin.png'); mask-image: url('../press/afrobitcoin.png'); }
+.press__logo--hrf::before { -webkit-mask-image: url('../press/hrf.svg'); mask-image: url('../press/hrf.svg'); }
+
+/* Scene control: previous, play or pause, next, and the sound toggle. Bottom centre on phones,
+   bottom right on wider screens. Built by nav.ts. */
+.scenes {
+  position: fixed; z-index: 42; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); translate: -50% 0;
+  display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px;
+  background: linear-gradient(180deg, rgba(20, 16, 52, 0.56), rgba(10, 8, 30, 0.44));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  opacity: 0; transition: opacity 0.9s var(--ease) 0.4s;
+}
+.is-ready .scenes { opacity: 1; }
+.scenes button {
+  position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--cream); cursor: pointer; transition: background 0.3s, color 0.3s;
+}
+.scenes button:hover { background: rgba(255, 255, 255, 0.1); }
+.scenes button:active { background: rgba(255, 255, 255, 0.16); }
+.scenes svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.scenes .is-solid { fill: currentColor; stroke: none; }
+.scenes [data-scene-play] .icon-pause, .scenes [data-scene-play][aria-pressed='true'] .icon-play { display: none; }
+.scenes [data-scene-play][aria-pressed='true'] .icon-pause { display: block; }
+.scenes [data-scene-play][aria-pressed='true'] { color: var(--gold); }
+.scenes__sep { width: 1px; height: 22px; margin: 0 3px; background: rgba(255, 255, 255, 0.16); }
+.scenes [data-sound] .icon-waves { opacity: 0; transition: opacity 0.3s; }
+.scenes [data-sound] .icon-mute { transition: opacity 0.3s; }
+.scenes [data-sound][aria-pressed='true'] { color: var(--gold); }
+.scenes [data-sound][aria-pressed='true'] .icon-waves { opacity: 1; }
+.scenes [data-sound][aria-pressed='true'] .icon-mute { opacity: 0; }
+@media (min-width: 761px) and (orientation: landscape) {
+  .scenes { left: auto; right: 22px; bottom: calc(22px + env(safe-area-inset-bottom)); translate: none; }
+  .scenes button { width: 38px; height: 38px; }
+  .scenes svg { width: 16px; height: 16px; }
+}
+/* Phones: room for the control under each chapter's words. */
+@media (max-width: 760px), (orientation: portrait) {
+  .has-scenes .ch:not(.ch--film) .ch__stage { padding-bottom: calc(max(36px, env(safe-area-inset-bottom)) + 52px); }
+  /* One Love Bitcoin keeps its facts and button inside the bottom letterbox bar, above the control. */
+  .has-scenes .lb--bottom { padding-bottom: calc(max(14px, env(safe-area-inset-bottom)) + 58px); gap: 6px; }
+  .has-scenes .copy--film .btn { height: 40px; padding: 0 20px; font-size: 14.5px; }
+  .has-scenes .cue { bottom: calc(max(30px, env(safe-area-inset-bottom)) + 52px); }
+}
+
+/* First visit on a touch screen: a one-time hint that a sideways swipe changes the scene. */
+.swipe-hint {
+  position: fixed; z-index: 42; left: 50%; bottom: calc(74px + env(safe-area-inset-bottom)); translate: -50% 0;
+  display: flex; align-items: center; gap: 8px; padding: 8px 15px 8px 11px; border-radius: 999px; pointer-events: none;
+  font-size: 11px; font-weight: 650; letter-spacing: 0.22em; text-transform: uppercase; color: var(--cream);
+  background: rgba(10, 8, 30, 0.5); border: 1px solid rgba(255, 255, 255, 0.16);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  opacity: 0; transform: translateY(8px); transition: opacity 0.7s var(--ease), transform 0.9s var(--ease);
+}
+.swipe-hint.is-on { opacity: 1; transform: none; }
+.swipe-hint svg { width: 18px; height: 18px; fill: none; stroke: var(--gold); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; animation: nudge 1.3s var(--ease-io) infinite; }
+@keyframes nudge { 0% { transform: translateX(7px); opacity: 0; } 35% { opacity: 1; } 100% { transform: translateX(-9px); opacity: 0; } }
+.is-hinting .cue { opacity: 0; }
+.is-shot .scenes, .is-shot .swipe-hint { display: none; }
 
 /* Chapter rail */
 .rail { position: fixed; right: 22px; top: 50%; transform: translateY(-50%); z-index: 40; display: none; flex-direction: column; gap: 16px; }
@@ -461,12 +592,16 @@ body[data-chapter='energy'] .film__scrim { opacity: 0.25; }
 
 .foot { position: relative; z-index: 3; padding: 80px var(--pad) max(40px, env(safe-area-inset-bottom)); background: linear-gradient(180deg, rgba(7, 6, 26, 0), rgba(7, 6, 26, 0.92) 40%); }
 .home .foot { margin-top: -30vh; padding-top: 34vh; }
+/* The footer's clear top overlaps the last chapter; clicks pass through it to the press cards. */
+.home .foot { pointer-events: none; }
+.home .foot a { pointer-events: auto; }
 .foot__inner { max-width: 1240px; margin: 0 auto; display: grid; gap: 26px; justify-items: start; }
 .foot__logo img { height: 30px; width: auto; }
 .foot__links { display: flex; flex-wrap: wrap; gap: 8px 22px; }
 .foot__links a { color: var(--cream-2); text-decoration: none; font-size: 14px; }
 .foot__links a:hover { color: var(--cream); }
 .foot__fine { font-size: 13px; color: var(--cream-3); }
+.foot__credit { margin-top: -18px; font-size: 12px; }
 
 /* ------------------------------------------------------------------ inner pages */
 
@@ -514,6 +649,9 @@ body[data-chapter='energy'] .film__scrim { opacity: 0.25; }
   html { scroll-behavior: auto; }
   .js .copy .w > i, .js .copy > *, .js .pillar .pillar__title, .js .hero .wordmark { transition-duration: 0.01ms !important; transition-delay: 0ms !important; transform: none !important; filter: none !important; clip-path: none !important; }
   .btn::after, .cue i::after, .tag::before, .sunmark__rays path, .sunmark__disc, .sunmark__water, .curtain .sunmark__rays { animation: none !important; }
+  /* The chrome plates keep one still highlight across the middle. */
+  .press__logo::before { animation: none !important; background-position: 50% 0, 0 0; }
+  .swipe-hint svg { animation: none !important; }
 }
 
 /* Stills for review and social images: no transitions, no curtain. */
@@ -556,7 +694,22 @@ body[data-chapter='energy'] .film__scrim { opacity: 0.25; }
 /* Phones: fewer words, so the film carries each chapter. */
 @media (max-width: 700px), (orientation: portrait) {
   #mission .body, #flash .body, #atoll .body { display: none; }
-  .press ul { display: flex; justify-content: center; gap: 10px; }
-  .press a { padding: 10px 16px; border-radius: 999px; }
-  .press span { display: none; }
+  .press__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .press__card { gap: 8px; padding: 13px 10px 11px; border-radius: 16px; }
+  .press__card span {
+    font-size: 11.5px; line-height: 1.35;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
+  }
+  .press__logo { height: 42px; }
+  .press__logo::before { height: calc(var(--h, 30px) * 0.8); }
+}
+/* Short phones: three across with the logos alone, so the finale fits on one screen. */
+@media (max-width: 700px) and (max-height: 760px) {
+  .press { margin-top: 24px; }
+  .press__title { font-size: 28px; }
+  .press__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 12px; }
+  .press__card { padding: 8px 6px; border-radius: 14px; }
+  .press__card span { display: none; }
+  .press__logo { height: 36px; }
+  .press__logo::before { height: calc(var(--h, 30px) * 0.62); }
 }

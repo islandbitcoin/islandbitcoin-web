@@ -1,0 +1,324 @@
+// More ways through the day than scrolling: a sideways swipe, the arrow and page keys, the
+// chapter rail, and a small control that steps through the scenes or plays them as a film.
+// A scene is one of the film's twelve keys (ANCHORS in film/timeline.ts). Travel between
+// scenes is an eased scroll, so the film plays the transition on the way.
+import { ANCHORS } from './film/timeline';
+
+export interface NavHooks {
+  /** Scroll position of each film key, as home.ts measures it. */
+  anchors: () => number[];
+  /** Film position for a scroll position, as home.ts maps it. */
+  cAt: (y: number) => number;
+}
+
+interface SoundApi {
+  setOn(on: boolean): void;
+}
+
+const SWIPE_MIN = 50;
+const SWIPE_RATIO = 1.4;
+const PLAY_TRAVEL = 4600;
+const PLAY_HOLD = 1900;
+const HINT_KEY = 'ib:swipe-hint';
+const SOUND_KEY = 'ib:sound';
+
+const ICONS = {
+  prev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>',
+  next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg>',
+  play: '<svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path class="is-solid" d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10.1-6.4a1 1 0 0 0 0-1.7L9.53 4.75A1 1 0 0 0 8 5.6z"/></svg>',
+  pause: '<svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><rect class="is-solid" x="6.5" y="5" width="4" height="14" rx="1.2"/><rect class="is-solid" x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>',
+  sound: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z"/><path class="icon-waves" d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="icon-mute" d="m16 10 4 4m0-4-4 4"/></svg>',
+  chevron: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>',
+};
+
+const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+function stored(kind: 'local' | 'session', key: string, value?: string): string | null {
+  try {
+    const s = kind === 'local' ? localStorage : sessionStorage;
+    if (value === undefined) return s.getItem(key);
+    s.setItem(key, value);
+  } catch {
+    // Storage can be blocked (private modes, strict settings). Everything still works without it.
+  }
+  return null;
+}
+
+export function initNav(hooks: NavHooks) {
+  const html = document.documentElement;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const last = ANCHORS.length - 1;
+
+  // ---- the control
+  const dock = document.createElement('div');
+  dock.className = 'scenes';
+  dock.setAttribute('role', 'group');
+  dock.setAttribute('aria-label', 'Scenes');
+  dock.innerHTML =
+    `<button type="button" data-scene-prev aria-label="Previous scene">${ICONS.prev}</button>` +
+    `<button type="button" data-scene-play aria-pressed="false" aria-label="Play the film">${ICONS.play}${ICONS.pause}</button>` +
+    `<button type="button" data-scene-next aria-label="Next scene">${ICONS.next}</button>` +
+    `<span class="scenes__sep" aria-hidden="true"></span>` +
+    `<button type="button" data-sound aria-pressed="false" aria-label="Sound">${ICONS.sound}</button>`;
+  document.body.append(dock);
+  html.classList.add('has-scenes');
+  const playBtn = dock.querySelector<HTMLButtonElement>('[data-scene-play]')!;
+  const soundBtn = dock.querySelector<HTMLButtonElement>('[data-sound]')!;
+  const inDock = (t: EventTarget | null) => t instanceof Node && dock.contains(t);
+  const menuOpen = () => html.style.overflow === 'hidden';
+
+  // ---- travel
+  let raf = 0;
+  let heading = -1; // the scene a running tween is heading for
+  let playing = false;
+  let holdTimer = 0;
+
+  // The film holds key 0 from the top of the page down to its anchor, so the first scene
+  // starts at the top, where the wordmark shows.
+  const sceneY = (k: number) => (k <= 0 ? 0 : hooks.anchors()[k]);
+  const here = () => hooks.cAt(scrollY);
+
+  function stopTween() {
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    heading = -1;
+  }
+
+  function travel(k: number, ms: number, done?: () => void): boolean {
+    stopTween();
+    const from = scrollY;
+    const to = sceneY(k);
+    if (Math.abs(to - from) < 2) {
+      done?.();
+      return false;
+    }
+    if (reduced || ms <= 0) {
+      scrollTo({ top: to, behavior: 'instant' });
+      done?.();
+      return true;
+    }
+    heading = k;
+    const t0 = performance.now();
+    const frame = (now: number) => {
+      const t = Math.min(1, (now - t0) / ms);
+      scrollTo({ top: from + (to - from) * easeInOutCubic(t), behavior: 'instant' });
+      if (t < 1) {
+        raf = requestAnimationFrame(frame);
+      } else {
+        raf = 0;
+        heading = -1;
+        done?.();
+      }
+    };
+    raf = requestAnimationFrame(frame);
+    return true;
+  }
+
+  /** Travel to scene k, taking longer the further it is: 1.1 s for one scene, up to 2.4 s. */
+  function go(k: number) {
+    const dist = Math.abs(k - here());
+    return travel(k, 1100 + 1300 * clamp((dist - 1) / 4, 0, 1));
+  }
+
+  /** One scene forward or back from `aim` (the scene a tween was heading for), or from here.
+   *  Returns false when there is nowhere to go, so keys keep their usual job. */
+  function step(dir: 1 | -1, aim = heading) {
+    const pastEnd = scrollY > sceneY(last) + 2;
+    const base = aim >= 0 ? aim : pastEnd ? last + 0.5 : here();
+    const k = dir > 0 ? Math.floor(base + 0.08) + 1 : Math.ceil(base - 0.08) - 1;
+    if (k > last) return false;
+    return go(Math.max(0, k));
+  }
+
+  // ---- play: the day as a film, scene by scene with a hold on each
+  function setPlaying(on: boolean) {
+    playing = on;
+    playBtn.setAttribute('aria-pressed', String(on));
+    clearTimeout(holdTimer);
+    if (!on) stopTween();
+  }
+  function advance() {
+    if (!playing) return;
+    const k = Math.floor(here() + 0.08) + 1;
+    if (k > last) {
+      setPlaying(false);
+      return;
+    }
+    travel(k, PLAY_TRAVEL, () => {
+      if (playing) holdTimer = window.setTimeout(advance, reduced ? PLAY_TRAVEL + PLAY_HOLD : PLAY_HOLD);
+    });
+  }
+  function play() {
+    if (here() >= last - 0.05) scrollTo({ top: 0, behavior: 'instant' });
+    setPlaying(true);
+    advance();
+  }
+
+  /** Any input from the visitor takes over from a tween or from play. */
+  function interrupt() {
+    if (playing) setPlaying(false);
+    stopTween();
+  }
+
+  dock.querySelector('[data-scene-prev]')!.addEventListener('click', () => {
+    const aim = heading;
+    if (playing) setPlaying(false);
+    step(-1, aim);
+  });
+  dock.querySelector('[data-scene-next]')!.addEventListener('click', () => {
+    const aim = heading;
+    if (playing) setPlaying(false);
+    step(1, aim);
+  });
+  playBtn.addEventListener('click', () => (playing ? setPlaying(false) : play()));
+
+  // ---- input
+  addEventListener('wheel', interrupt, { passive: true });
+  addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.pointerType !== 'touch' && !inDock(e.target)) interrupt();
+    },
+    { passive: true },
+  );
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) interrupt();
+  });
+
+  addEventListener('keydown', (e) => {
+    if (inDock(e.target) && (e.key === 'Enter' || e.key === ' ')) return;
+    const aim = heading; // repeated presses keep counting from where the last one was going
+    interrupt();
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || menuOpen()) return;
+    const el = e.target instanceof HTMLElement ? e.target : null;
+    if (el && (el.isContentEditable || el.closest('input, textarea, select'))) return;
+    let moved = false;
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') moved = step(1, aim);
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') moved = step(-1, aim);
+    else if (e.key === 'Home') moved = go(0);
+    else if (e.key === 'End') moved = go(last);
+    if (moved) e.preventDefault();
+  });
+
+  // A sideways swipe moves one scene. Vertical swipes stay the browser's own scroll.
+  let sx = 0;
+  let sy = 0;
+  let swipeAim = -1;
+  let tracking = false;
+  addEventListener(
+    'touchstart',
+    (e) => {
+      hideHint();
+      if (inDock(e.target)) {
+        tracking = false;
+        return;
+      }
+      swipeAim = heading;
+      interrupt();
+      tracking = e.touches.length === 1 && !menuOpen();
+      if (tracking) {
+        sx = e.touches[0].clientX;
+        sy = e.touches[0].clientY;
+      }
+    },
+    { passive: true },
+  );
+  addEventListener(
+    'touchend',
+    (e) => {
+      if (!tracking || e.touches.length) return;
+      tracking = false;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - sx;
+      const dy = t.clientY - sy;
+      if (Math.abs(dx) > SWIPE_MIN && Math.abs(dx) > SWIPE_RATIO * Math.abs(dy)) step(dx < 0 ? 1 : -1, swipeAim);
+    },
+    { passive: true },
+  );
+  addEventListener('touchcancel', () => (tracking = false), { passive: true });
+
+  // The chapter rail travels the same way, so the film plays between chapters.
+  document.querySelectorAll<HTMLAnchorElement>('[data-rail] a[data-for]').forEach((a) => {
+    const k = ANCHORS.findIndex(([id]) => id === a.dataset.for);
+    if (k < 0) return;
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      interrupt();
+      go(k);
+    });
+  });
+
+  // ---- one-time swipe hint on touch screens
+  let hint: HTMLElement | null = null;
+  function hideHint() {
+    hint?.classList.remove('is-on');
+    html.classList.remove('is-hinting');
+  }
+  if (matchMedia('(pointer: coarse)').matches && !stored('local', HINT_KEY)) {
+    const show = () => {
+      if (hint) return;
+      stored('local', HINT_KEY, '1');
+      hint = document.createElement('div');
+      hint.className = 'swipe-hint';
+      hint.setAttribute('aria-hidden', 'true');
+      hint.innerHTML = `${ICONS.chevron}<span>Swipe</span>`;
+      document.body.append(hint);
+      html.classList.add('is-hinting');
+      requestAnimationFrame(() => requestAnimationFrame(() => hint?.classList.add('is-on')));
+      window.setTimeout(hideHint, 3200);
+      window.setTimeout(() => hint?.remove(), 4400);
+    };
+    let armed = false;
+    const whenReady = () => {
+      if (armed || !html.classList.contains('is-ready')) return;
+      armed = true;
+      observer.disconnect();
+      window.setTimeout(show, 2600);
+    };
+    const observer = new MutationObserver(whenReady);
+    observer.observe(html, { attributes: true, attributeFilter: ['class'] });
+    whenReady();
+  }
+
+  // ---- sound, loaded only once the visitor turns it on
+  let sound: SoundApi | null = null;
+  let loading: Promise<SoundApi | null> | null = null;
+  let soundOn = stored('session', SOUND_KEY) === '1';
+
+  function ensureSound(): Promise<SoundApi | null> {
+    if (sound) return Promise.resolve(sound);
+    if (!loading) {
+      // The context is made inside the gesture itself, which browsers require before audio can start.
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return Promise.resolve(null);
+      const ctx = new Ctx();
+      void ctx.resume();
+      loading = import('./sound')
+        .then((m) => (sound = m.createSound(ctx, () => hooks.cAt(scrollY))))
+        .catch((err) => {
+          console.error('[sound]', err);
+          return null;
+        });
+    }
+    return loading;
+  }
+  function setSound(on: boolean) {
+    soundOn = on;
+    soundBtn.setAttribute('aria-pressed', String(on));
+    stored('session', SOUND_KEY, on ? '1' : '0');
+    if (on || sound) void ensureSound().then((s) => s?.setOn(soundOn));
+  }
+  soundBtn.addEventListener('click', () => setSound(!soundOn));
+  if (soundOn) {
+    // Sound was on earlier in this session: show it as on, and start it with the first gesture.
+    soundBtn.setAttribute('aria-pressed', 'true');
+    const kinds = ['pointerdown', 'pointerup', 'keydown', 'touchend'];
+    const wake = (e: Event) => {
+      if (inDock(e.target) && soundBtn.contains(e.target as Node)) return;
+      kinds.forEach((k) => removeEventListener(k, wake, true));
+      if (soundOn) setSound(true);
+    };
+    kinds.forEach((k) => addEventListener(k, wake, true));
+  }
+}

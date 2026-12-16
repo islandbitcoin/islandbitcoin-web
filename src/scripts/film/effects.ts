@@ -331,6 +331,7 @@ export function createLightning() {
   let frozenAge: number | null = null;
 
   function strike(now: number, from: P3, to: P3, power: number, branches: number) {
+    window.dispatchEvent(new CustomEvent('ib:cue', { detail: { name: 'strike', power } }));
     const mat = material.clone();
     const mesh = new THREE.Mesh(boltGeometry(from, to, branches), mat);
     mesh.frustumCulled = false;

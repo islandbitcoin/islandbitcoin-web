@@ -1,44 +1,97 @@
 import * as THREE from 'three';
 import { NOISE, SKY, SKY_UNIFORMS } from './glsl';
+import { BUMP, CAUSTIC, PAN_DEPTH, PAN_FIELD, PAN_R } from './sets/kit';
 
-// The island is a ring of polished gold (an atoll). Its lagoon is clear water over a gold
-// floor with a bitcoin set into it. From the side the lagoon mirrors the sky; from above,
-// Fresnel makes the water clear and the coin shows. The ring itself reads as a coin's rim.
+// The island is the bitcoin logo grown out of the sea. The ₿ is jungle on white sand and its two
+// counters are shallow turquoise lagoons. A ring of red cliffs holds the lagoon, waterfalls pour
+// off its seaward face, and villages along the beaches light up after dark.
 
 export const RING_R = 12;
 const TAU = Math.PI * 2;
+const BOTTOM = -1.7;
+const EXT = 11; // the baked maps cover [-EXT, EXT] in x and z
+const MAP_N = 512;
+const B_SCALE = 0.1; // ₿ shape units to world units
 
+// ---- small deterministic helpers
+function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function hash2(x: number, y: number) {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+function noise2(x: number, y: number) {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = x - ix, fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+  const a = hash2(ix, iy), b = hash2(ix + 1, iy), c = hash2(ix, iy + 1), d = hash2(ix + 1, iy + 1);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
+  return t * t * (3 - 2 * t);
+};
+function wrapAngle(a: number) {
+  a = (a + Math.PI) % TAU;
+  if (a < 0) a += TAU;
+  return a - Math.PI;
+}
+
+// ---- the cliff ring
 export function ringCenter(th: number) {
   return RING_R + 0.55 * Math.sin(2 * th + 1.3) + 0.35 * Math.sin(3 * th + 0.4) + 0.18 * Math.sin(5 * th + 2.1);
 }
-function ringWidth(th: number) {
-  return 2.7 + 0.55 * Math.sin(2 * th + 2.2) + 0.3 * Math.sin(4 * th + 0.7);
+function ringScale(th: number) {
+  return 1 + 0.12 * Math.sin(2 * th + 2.2) + 0.06 * Math.sin(4 * th + 0.7);
 }
 export function crestHeight(th: number) {
-  return 1.05 + 0.38 * Math.sin(th + 0.3) + 0.26 * Math.sin(3 * th + 1.9) + 0.12 * Math.sin(7 * th + 0.5);
+  return 2.05 + 0.4 * Math.sin(th + 0.3) + 0.25 * Math.sin(3 * th + 1.9) + 0.1 * Math.sin(7 * th + 0.5);
 }
-const BOTTOM = -1.7;
-
-function profile(t: number) {
-  // 1 on the crest, easing down to 0 past the edge.
-  const x = Math.min(Math.max((t - 0.12) / 1.05, 0), 1);
-  const s = x * x * (3 - 2 * x);
-  return Math.pow(1 - s, 1.25);
+function hills(th: number) {
+  return 0.3 * Math.pow(Math.max(Math.sin(th * 5 + 0.8), 0), 4) + 0.22 * Math.pow(Math.max(Math.sin(th * 3 - 1.1), 0), 6) + 0.1 * Math.sin(th * 23 + 1.7) * Math.sin(th * 9);
 }
-
+// Two channels where the sea runs into the lagoon: [angle, half width].
+const GAPS: Array<[number, number]> = [[-2.32, 0.16], [-0.3, 0.12]];
+function channel(th: number) {
+  let g = 0;
+  for (const [a, w] of GAPS) g = Math.max(g, 1 - smooth(w * 0.7, w * 1.25, Math.abs(wrapAngle(th - a))));
+  return g;
+}
+// Height across the ring at offset s from its centre line (negative toward the lagoon).
+function landProfile(s: number, H: number) {
+  if (s > 1.12) return 0.1 + (BOTTOM - 0.1) * smooth(1.12, 1.95, s);
+  if (s > 0.84) return H + (0.1 - H) * Math.pow((s - 0.84) / 0.28, 0.62);
+  if (s > -0.5) return H;
+  if (s > -2.3) {
+    const t = (s + 2.3) / 1.8;
+    return 0.24 + (H - 0.24) * Math.pow(t * t * (3 - 2 * t), 0.9);
+  }
+  if (s > -2.95) return -0.3 + 0.54 * ((s + 2.95) / 0.65);
+  return BOTTOM + (-0.3 - BOTTOM) * smooth(-4.0, -2.95, s);
+}
+function reefProfile(s: number) {
+  return -0.42 - 1.0 * smooth(1.6, 3.2, Math.abs(s + 0.9));
+}
+function ringHeightAt(s: number, th: number) {
+  const land = landProfile(s, crestHeight(th) + hills(th));
+  const g = channel(th);
+  return g > 0 ? land + (reefProfile(s) - land) * g : land;
+}
 export function islandHeight(r: number, th: number) {
-  const rc = ringCenter(th);
-  const w = ringWidth(th);
-  const d = r - rc;
-  const t = d > 0 ? d / (w * 0.78) : -d / (w * 1.18);
-  const p = profile(t);
-  const H = crestHeight(th);
-  const hills = 0.22 * Math.pow(Math.max(Math.sin(th * 5 + 0.8), 0), 6) + 0.16 * Math.pow(Math.max(Math.sin(th * 3 - 1.1), 0), 8);
-  return { h: BOTTOM + (H + hills - BOTTOM) * p, crest: p };
+  const s = (r - ringCenter(th)) / ringScale(th);
+  return { h: ringHeightAt(s, th), crest: s > -0.5 && s < 0.84 ? 1 - channel(th) : 0 };
 }
 
 // Where the waterline sits, per angle: [outer radius, inner radius]. Ocean and lagoon shaders
-// read this as a texture for shore foam and the shallow reef shelf.
+// read this as a texture for shore foam and to hand the channels from lagoon to sea.
 function waterline(th: number): [number, number] {
   const rc = ringCenter(th);
   let outer = rc;
@@ -58,8 +111,8 @@ export function makeShoreTexture(): THREE.DataTexture {
   for (let i = 0; i < N; i++) {
     const th = (i / N) * TAU - Math.PI;
     const [o, inn] = waterline(th);
-    data[i * 4] = Math.round(((o - 8) / 12) * 255);
-    data[i * 4 + 1] = Math.round(((inn - 4) / 12) * 255);
+    data[i * 4] = Math.round(Math.min(Math.max((o - 8) / 12, 0), 1) * 255);
+    data[i * 4 + 1] = Math.round(Math.min(Math.max((inn - 4) / 12, 0), 1) * 255);
     data[i * 4 + 2] = 0;
     data[i * 4 + 3] = 255;
   }
@@ -80,50 +133,60 @@ vec2 shoreRadii(vec2 xz) {
 }
 `;
 
-function buildRingGeometry() {
-  const radial = 84;
-  const angular = 520;
-  const r0 = 7.4;
-  const r1 = 16.8;
-  const pos: number[] = [];
-  const uv: number[] = [];
-  const col: number[] = [];
-  const crest: number[] = [];
-  const copper = new THREE.Color('#e3a066');
-  const gold = new THREE.Color('#ffffff');
-  const c = new THREE.Color();
+function ringSamples(): number[] {
+  const out: number[] = [];
+  for (let s = -4.2; s <= 2.1001; s += 0.07) out.push(s);
+  for (let s = 0.78; s <= 1.18; s += 0.02) out.push(s);
+  for (let s = -3.0; s <= -2.25; s += 0.035) out.push(s);
+  out.sort((a, b) => a - b);
+  return out.filter((v, i) => i === 0 || v - out[i - 1] > 0.006);
+}
+
+// A point on the ring's surface, with the rock detail the smooth profile leaves out.
+function ringPoint(s: number, th: number): [number, number, number] {
+  let h = ringHeightAt(s, th);
+  let r = ringCenter(th) + s * ringScale(th);
+  const face = smooth(0.7, 0.86, s) * (1 - smooth(1.8, 2.1, s));
+  r += 0.05 * (noise2(th * 38, h * 2.2) - 0.5) * 2 * face;
+  // The cliff line wanders in and out: headlands, coves, fallen blocks.
+  r += (0.26 * (noise2(th * 9, 1.7) - 0.5) * 2 + 0.1 * (noise2(th * 31, h * 0.9) - 0.5) * 2) * smooth(0.3, 0.84, s) * (1 - smooth(1.9, 2.1, s));
+  if (s < 0.84 && h > 0.3) h += 0.07 * (noise2(Math.cos(th) * r * 1.3, Math.sin(th) * r * 1.3) - 0.5);
+  return [Math.cos(th) * r, h, Math.sin(th) * r];
+}
+
+function buildRingGeometry(angular: number) {
+  const ss = ringSamples();
+  const row = ss.length;
+  const pos = new Float32Array((angular + 1) * row * 3);
+  const across = new Float32Array((angular + 1) * row);
+  let k = 0;
   for (let j = 0; j <= angular; j++) {
     const th = (j / angular) * TAU;
-    for (let i = 0; i <= radial; i++) {
-      const r = r0 + (r1 - r0) * (i / radial);
-      const { h, crest: cr } = islandHeight(r, th);
-      pos.push(Math.cos(th) * r, h, Math.sin(th) * r);
-      uv.push((j / angular) * 28, (i / radial) * 3);
-      const k = THREE.MathUtils.smoothstep(h, -0.35, 0.55);
-      c.copy(copper).lerp(gold, k);
-      col.push(c.r, c.g, c.b);
-      crest.push(cr);
+    for (let i = 0; i < row; i++) {
+      const p = ringPoint(ss[i], th);
+      pos[k * 3] = p[0];
+      pos[k * 3 + 1] = p[1];
+      pos[k * 3 + 2] = p[2];
+      across[k] = ss[i];
+      k++;
     }
   }
   const idx: number[] = [];
-  const row = radial + 1;
   for (let j = 0; j < angular; j++) {
-    for (let i = 0; i < radial; i++) {
+    for (let i = 0; i < row - 1; i++) {
       const a = j * row + i;
       const b = (j + 1) * row + i;
       idx.push(a, b, a + 1, b, b + 1, a + 1);
     }
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setAttribute('crest', new THREE.Float32BufferAttribute(crest, 1));
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('aS', new THREE.BufferAttribute(across, 1));
   g.setIndex(idx);
   g.computeVertexNormals();
   // Seam: average normals where the ring closes so the join is invisible.
   const n = g.getAttribute('normal') as THREE.BufferAttribute;
-  for (let i = 0; i <= radial; i++) {
+  for (let i = 0; i < row; i++) {
     const a = i;
     const b = angular * row + i;
     const nx = (n.getX(a) + n.getX(b)) / 2, ny = (n.getY(a) + n.getY(b)) / 2, nz = (n.getZ(a) + n.getZ(b)) / 2;
@@ -134,53 +197,8 @@ function buildRingGeometry() {
   return g;
 }
 
-// A soft "hammered and polished" normal map, made once on a canvas.
-function makeNormalMap(size = 256): THREE.Texture {
-  const h = new Float32Array(size * size);
-  const pts: Array<[number, number, number]> = [];
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 70; i++) pts.push([rnd() * size, rnd() * size, 8 + rnd() * 14]);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      let v = 0;
-      for (const [px, py, r] of pts) {
-        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
-          const dx = x - (px + ox * size), dy = y - (py + oy * size);
-          const d2 = (dx * dx + dy * dy) / (r * r);
-          if (d2 < 1) v += (1 - d2) * (1 - d2);
-        }
-      }
-      h[y * size + x] = v;
-    }
-  }
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const l = h[y * size + ((x - 1 + size) % size)], r = h[y * size + ((x + 1) % size)];
-      const u = h[((y - 1 + size) % size) * size + x], d = h[((y + 1) % size) * size + x];
-      let nx = (l - r) * 1.2, ny = (u - d) * 1.2, nz = 1;
-      const len = Math.hypot(nx, ny, nz);
-      nx /= len; ny /= len; nz /= len;
-      const o = (y * size + x) * 4;
-      data[o] = (nx * 0.5 + 0.5) * 255;
-      data[o + 1] = (ny * 0.5 + 0.5) * 255;
-      data[o + 2] = (nz * 0.5 + 0.5) * 255;
-      data[o + 3] = 255;
-    }
-  }
-  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-// The bitcoin mark, drawn as a shape (classic proportions, 14 degree tilt applied later).
-function bitcoinShapes(): THREE.Shape[] {
+// ---- the ₿
+export function bitcoinShapes(): THREE.Shape[] {
   const b = new THREE.Shape();
   b.moveTo(0, 0);
   b.lineTo(57, 0);
@@ -214,160 +232,843 @@ function bitcoinShapes(): THREE.Shape[] {
   return [b, bar(14, 99), bar(37, 99), bar(14, -16), bar(37, -16)];
 }
 
-const CAUSTIC_GLSL = /* glsl */ `
-uniform float uCaust;
-uniform float uCoinGlow;
-uniform vec3 uCoinColor;
-uniform float uCTime;
-varying vec3 vWPos;
-float causticPattern(vec2 p, float t) {
-  vec2 q = p * 0.42;
-  float c = 0.0;
-  for (int i = 0; i < 3; i++) {
-    float fi = float(i);
-    q += vec2(sin(t * 0.55 + fi * 1.7 + q.y * 1.2), cos(t * 0.45 - fi * 2.3 + q.x * 1.05)) * 0.55;
-    c += abs(sin(q.x * 2.0 + t * 0.9) + sin(q.y * 1.8 - t * 0.7));
-  }
-  c = 1.0 - c / 6.0;
-  return pow(clamp(c, 0.0, 1.0), 7.0);
-}
-`;
-
-function causticMaterial(params: THREE.MeshPhysicalMaterialParameters, uniforms: Record<string, THREE.IUniform>, isCoin: boolean) {
-  const m = new THREE.MeshPhysicalMaterial(params);
-  // Both users share this closure's source text, so give each its own program cache key.
-  m.customProgramCacheKey = () => (isCoin ? 'ib-coin' : 'ib-floor');
-  m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + CAUSTIC_GLSL)
-      .replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-        float cp = causticPattern(vWPos.xz, uCTime);
-        totalEmissiveRadiance += vec3(0.7, 1.0, 0.92) * cp * uCaust * 0.42;
-        ${isCoin ? 'totalEmissiveRadiance += uCoinColor * uCoinGlow * (0.55 + 0.45 * cp);' : 'totalEmissiveRadiance += uCoinColor * uCoinGlow * 0.06;'}`,
-      );
-    if (isCoin) {
-      // The coin is drawn after the water's tint pass, so it fades by the water's Fresnel here:
-      // from the side the surface mirrors the sky and the coin disappears; from above it shines.
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <opaque_fragment>',
-        `#include <opaque_fragment>
-        vec3 Vw = normalize(cameraPosition - vWPos);
-        float Fw = 0.02 + 0.98 * pow(clamp(1.0 - Vw.y, 0.0, 1.0), 5.0);
-        gl_FragColor.rgb *= vec3(0.86, 0.97, 1.0) * (1.0 - Fw);`,
-      );
+// Felzenszwalb's 1D squared distance transform, used row then column.
+function edt1d(f: Float64Array, n: number, d: Float64Array, v: Int32Array, z: Float64Array) {
+  let k = 0;
+  v[0] = 0;
+  z[0] = -Infinity;
+  z[1] = Infinity;
+  for (let q = 1; q < n; q++) {
+    let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+    while (s <= z[k]) {
+      k--;
+      s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
     }
+    k++;
+    v[k] = q;
+    z[k] = s;
+    z[k + 1] = Infinity;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++) {
+    while (z[k + 1] < q) k++;
+    d[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
+  }
+}
+function edt2d(grid: Float64Array, n: number) {
+  const f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+  for (let x = 0; x < n; x++) {
+    for (let y = 0; y < n; y++) f[y] = grid[y * n + x];
+    edt1d(f, n, d, v, z);
+    for (let y = 0; y < n; y++) grid[y * n + x] = d[y];
+  }
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) f[x] = grid[y * n + x];
+    edt1d(f, n, d, v, z);
+    for (let x = 0; x < n; x++) grid[y * n + x] = d[x];
+  }
+}
+
+// Signed distance to the ₿'s shoreline in world units (positive on land), on a MAP_N grid over
+// [-EXT, EXT]: row index follows +z.
+function bitcoinSdf(): Float32Array {
+  const n = MAP_N;
+  const shapes = bitcoinShapes();
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const sh of shapes) for (const p of sh.getPoints(16)) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  }
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  const cvs = document.createElement('canvas');
+  cvs.width = cvs.height = n;
+  const g = cvs.getContext('2d', { willReadFrequently: true })!;
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, n, n);
+  g.fillStyle = '#fff';
+  const tex = (p: THREE.Vector2): [number, number] => {
+    const x = (p.x - cx) * B_SCALE;
+    const z = -(p.y - cy) * B_SCALE + 0.25;
+    return [((x + EXT) / (2 * EXT)) * n, ((z + EXT) / (2 * EXT)) * n];
   };
-  return m;
+  for (const sh of shapes) {
+    const path = new Path2D();
+    const add = (pts: THREE.Vector2[]) => {
+      pts.forEach((q, i) => {
+        const [u, v] = tex(q);
+        if (i) path.lineTo(u, v);
+        else path.moveTo(u, v);
+      });
+      path.closePath();
+    };
+    add(sh.getPoints(40));
+    for (const hole of sh.holes) add(hole.getPoints(40));
+    g.fill(path, 'evenodd');
+  }
+  const img = g.getImageData(0, 0, n, n).data;
+  const INF = 1e20;
+  const inD = new Float64Array(n * n);
+  const outD = new Float64Array(n * n);
+  for (let i = 0; i < n * n; i++) {
+    const inside = img[i * 4] > 127;
+    inD[i] = inside ? INF : 0;
+    outD[i] = inside ? 0 : INF;
+  }
+  edt2d(inD, n);
+  edt2d(outD, n);
+  const texel = (2 * EXT) / n;
+  const sdf = new Float32Array(n * n);
+  for (let i = 0; i < n * n; i++) {
+    sdf[i] = inD[i] > 0 ? (Math.sqrt(inD[i]) - 0.5) * texel : -(Math.sqrt(outD[i]) - 0.5) * texel;
+  }
+  return sdf;
 }
 
 export interface Island {
   group: THREE.Group;
-  ringMaterial: THREE.MeshPhysicalMaterial;
-  floorMaterial: THREE.MeshPhysicalMaterial;
-  coinMaterial: THREE.MeshPhysicalMaterial;
   lagoonMul: THREE.ShaderMaterial;
   lagoonAdd: THREE.ShaderMaterial;
   shore: THREE.DataTexture;
   occluder: THREE.Mesh;
-  update(s: { islandGlow: number; lagoonGlow: number; caustics: number; coin: number; time: number; electric: number; sunUp: number }): void;
+  update(s: {
+    islandGlow: number;
+    lagoonGlow: number;
+    caustics: number;
+    coin: number;
+    time: number;
+    electric: number;
+    sunUp: number;
+    morph?: { rise: number; sink: number; drain: number; pan: number; notes: number };
+  }): void;
 }
 
-export function createIsland(sky: Record<string, THREE.IUniform>, refl: { tex: THREE.IUniform; matrix: THREE.IUniform; on: THREE.IUniform }, quality: { octaves: number }): Island {
-  const group = new THREE.Group();
-  const shore = makeShoreTexture();
+// ---- terrain shading, shared by the ring and the ₿
+// The island becomes a steel pan: the panyard's hero pan scaled up PAN_K times, its rim at PAN_RIM.
+export const PAN_K = 43.4;
+export const PAN_RIM = 2.6;
+export const PAN_RISE = 4.5;
+const PAN_DEFS = /* glsl */ `
+uniform float uPan;
+#define PK ${PAN_K.toFixed(2)}
+#define PR (${PAN_R} * PK)
+#define PD (${PAN_DEPTH} * PK)
+#define PH ${PAN_RIM.toFixed(2)}
+`;
+const PAN_VERT = /* glsl */ `
+${PAN_DEFS}
+uniform float uRise;
+float panBowlY(float r) { float q = clamp(r / PR, 0.0, 1.0); return PH - PD * pow(max(1.0 - q * q, 0.0), 1.1); }
+vec3 panBowlN(float r, vec2 dir) {
+  float q = clamp(r / PR, 0.0, 0.995);
+  float dy = PD * 2.2 * pow(1.0 - q * q, 0.1) * q / PR;
+  return normalize(vec3(-dy * dir.x, 1.0, -dy * dir.y));
+}
+`;
+// Where each ring vertex lands on the pan: the seaward cliffs become the skirt, the clifftop the
+// rolled rim, the inner slopes the bowl.
+const PAN_RING = /* glsl */ `
+attribute float aS;
+void panTarget(vec3 p, out vec3 P, out vec3 N) {
+  float th = atan(p.z, p.x);
+  vec2 dir = vec2(cos(th), sin(th));
+  float RR = PR + 0.004 * PK;
+  if (aS > 0.84) {
+    float f = clamp((aS - 0.84) / 1.1, 0.0, 1.0);
+    P = vec3(dir.x * RR, PH + 0.22 - f * 0.17 * PK, dir.y * RR);
+    N = vec3(dir.x, 0.0, dir.y);
+  } else if (aS > -0.5) {
+    float u = smoothstep(-0.5, 0.84, aS);
+    float lip = smoothstep(0.78, 1.0, u);
+    float r = mix(PR - 0.9, PR, u);
+    float rl = mix(r, RR, lip);
+    P = vec3(dir.x * rl, mix(panBowlY(r), PH + 0.24, lip), dir.y * rl);
+    N = normalize(mix(panBowlN(r, dir), vec3(dir.x * 0.7, 1.0, dir.y * 0.7), lip));
+  } else {
+    float r = PR - 0.9 + (aS + 0.5) * 0.76;
+    P = vec3(dir.x * r, panBowlY(r) - 0.06 * (1.0 - smoothstep(-1.4, -0.5, aS)), dir.y * r);
+    N = panBowlN(r, dir);
+  }
+}
+`;
+// The ₿ and lagoon floor become the middle of the bowl; the ₿ stands proud, then sinks into it.
+const PAN_ISLE = /* glsl */ `
+void panTarget(vec3 p, out vec3 P, out vec3 N) {
+  float r = length(p.xz);
+  vec2 dir = r > 1e-4 ? p.xz / r : vec2(1.0, 0.0);
+  float land = smoothstep(-0.04, 0.3, p.y);
+  float emb = 0.22 * land * (1.0 - smoothstep(0.55, 0.95, uPan));
+  float rr = min(r, 10.9);
+  P = vec3(dir.x * rr, panBowlY(rr) + emb - 0.35 * smoothstep(10.6, 11.0, r), dir.y * rr);
+  N = panBowlN(rr, dir);
+}
+`;
 
-  // --- the ring
-  const ringGeo = buildRingGeometry();
-  const glowU = { value: 0 };
-  const glowColor = { value: new THREE.Color('#ffb24a') };
-  const ringMaterial = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#ffdd8e'),
-    metalness: 1,
-    roughness: 0.13,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.06,
-    vertexColors: true,
-    normalMap: makeNormalMap(),
-    normalScale: new THREE.Vector2(0.1, 0.1),
-    envMapIntensity: 1.15,
-  });
-  ringMaterial.onBeforeCompile = (shader) => {
-    shader.uniforms.uIslandGlow = glowU;
-    shader.uniforms.uGlowColor = glowColor;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float crest;\nvarying float vCrest;\nvarying float vH;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCrest = crest;\nvH = position.y;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uIslandGlow;\nuniform vec3 uGlowColor;\nvarying float vCrest;\nvarying float vH;')
+const TERRAIN_GLSL = /* glsl */ `
+#define FBM_OCTAVES 3
+${NOISE}
+${CAUSTIC}
+${PAN_DEFS}
+uniform float uNotes;
+uniform float uDrain;
+${BUMP}
+${PAN_FIELD}
+
+uniform sampler2D uMap;
+uniform float uTime;
+uniform float uCaust;
+uniform float uGlow;
+uniform vec3 uGlowColor;
+varying vec3 vWPos;
+varying vec3 vWNrm;
+float mapD(vec2 xz) { return (texture2D(uMap, (xz + ${EXT}.0) / ${2 * EXT}.0).r - 0.5) * 4.0; }
+vec3 noteGlow(Pan pn) {
+  if (pn.id < 0.0) return vec3(0.0);
+  float ph = fract(uTime * 1.7 + pn.id * 0.618);
+  float env = exp(-ph * 7.0);
+  float fill = (1.0 - smoothstep(0.45, 1.0, pn.e)) * env;
+  return vec3(1.0, 0.55, 0.19) * (fill * 1.4 + pn.groove * (0.4 + env * 2.0));
+}
+`;
+
+const RING_COLOR = /* glsl */ `
+  vec3 nW = normalize(vWNrm);
+  float slope = 1.0 - clamp(nW.y, 0.0, 1.0);
+  float hh = vWPos.y;
+  float n1 = vnoise(vWPos.xz * 2.7);
+  float n2 = vnoise(vWPos.xz * 9.0 + hh * 2.0);
+  float ang = atan(vWPos.z, vWPos.x);
+  // Weathered volcanic rock: broad warm and dark patches cut by vertical rain gullies.
+  float patchN = vnoise(vec2(ang * 9.0, hh * 0.8)) * 0.6 + vnoise(vec2(ang * 37.0, hh * 2.5)) * 0.4;
+  float gully = smoothstep(0.25, 0.85, vnoise(vec2(ang * 70.0, hh * 0.3)));
+  float grain = vnoise(vec2(ang * 260.0, hh * 18.0));
+  vec3 rock = mix(vec3(0.24, 0.13, 0.09), vec3(0.6, 0.36, 0.24), patchN);
+  rock *= 0.62 + 0.38 * gully;
+  rock *= 0.85 + 0.15 * grain;
+  rock = mix(rock, vec3(0.5, 0.44, 0.38), smoothstep(0.7, 0.95, vnoise(vec2(ang * 18.0, hh * 1.5))) * 0.35);
+  // Green clinging to ledges on the cliff face.
+  float moss = smoothstep(0.62, 0.8, vnoise(vec2(ang * 60.0, hh * 6.0)) + nW.y * 0.6) * smoothstep(0.4, 1.2, hh);
+  rock = mix(rock, vec3(0.1, 0.24, 0.07), moss * 0.85);
+  vec3 jungle = mix(vec3(0.06, 0.18, 0.05), vec3(0.2, 0.4, 0.1), n1 * 0.6 + n2 * 0.4);
+  vec3 sand = mix(vec3(0.96, 0.89, 0.73), vec3(0.88, 0.8, 0.63), n2);
+  float isRock = smoothstep(0.4, 0.6, slope + (n2 - 0.5) * 0.22);
+  // Under the lagoon the ring's flank is sand.
+  isRock *= 1.0 - (1.0 - smoothstep(10.6, 11.4, length(vWPos.xz))) * smoothstep(0.0, -0.15, hh);
+  float isSand = (1.0 - smoothstep(0.24, 0.5, hh + n1 * 0.12)) * (1.0 - isRock);
+  vec3 tcol = mix(jungle, sand, isSand);
+  tcol = mix(tcol, rock, isRock);
+  float wetK = smoothstep(0.12, -0.02, hh) * (1.0 - isRock);
+  tcol = mix(tcol, vec3(0.62, 0.53, 0.4), wetK * 0.8);
+  tcol = mix(tcol, tcol * 0.5, smoothstep(0.3, -0.25, hh) * isRock);
+  diffuseColor.rgb = tcol;
+`;
+
+const ISLE_COLOR = /* glsl */ `
+  float hh = vWPos.y;
+  float dB = mapD(vWPos.xz);
+  float n1 = vnoise(vWPos.xz * 3.1);
+  float n2 = vnoise(vWPos.xz * 11.0);
+  vec3 jungle = mix(vec3(0.07, 0.21, 0.06), vec3(0.23, 0.44, 0.12), n1 * 0.7 + n2 * 0.3);
+  vec3 sand = mix(vec3(0.97, 0.91, 0.76), vec3(0.9, 0.82, 0.65), n2 * 0.6);
+  float grass = smoothstep(0.24, 0.4, dB + (n2 - 0.5) * 0.12);
+  vec3 tcol = mix(sand, jungle, grass);
+  float wetK = smoothstep(0.1, -0.01, hh) * (1.0 - grass);
+  tcol = mix(tcol, vec3(0.78, 0.69, 0.53), wetK * 0.7);
+  if (hh < -0.02) {
+    float rip = 0.5 + 0.5 * sin(dot(vWPos.xz, vec2(5.0, 3.0)) + vnoise(vWPos.xz * 2.0) * 6.0);
+    tcol = mix(vec3(0.82, 0.79, 0.69), vec3(0.72, 0.68, 0.58), rip * 0.5);
+  }
+  float foam = smoothstep(0.045, 0.0, abs(hh + 0.012)) * (0.55 + 0.45 * vnoise(vWPos.xz * 7.0 + uTime * 0.8));
+  tcol = mix(tcol, vec3(1.0), foam * 0.75 * (1.0 - uDrain));
+  diffuseColor.rgb = tcol;
+`;
+
+function terrainMaterial(kind: 'ring' | 'isle', u: Record<string, THREE.IUniform>) {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, envMapIntensity: 0.55 });
+  m.customProgramCacheKey = () => 'ib-terrain-' + kind;
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\n' + PAN_VERT + (kind === 'ring' ? PAN_RING : PAN_ISLE))
+      .replace(
+        '#include <beginnormal_vertex>',
+        '#include <beginnormal_vertex>\nvec3 panP = position;\nvec3 panN = objectNormal;\nif (uPan > 0.0) panTarget(position, panP, panN);\nobjectNormal = normalize(mix(objectNormal, panN, uPan));',
+      )
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = mix(transformed, panP, uPan);')
+      .replace(
+        '#include <worldpos_vertex>',
+        // Colour by height on the island, wherever the island has risen to.
+        '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWPos.y -= uRise;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);',
+      );
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + TERRAIN_GLSL)
+      .replace(
+        '#include <color_fragment>',
+        '#include <color_fragment>\n' +
+          (kind === 'ring' ? RING_COLOR : ISLE_COLOR) +
+          `
+        Pan pn; pn.e = 9.0; pn.id = -1.0; pn.h = 0.0; pn.groove = 0.0;
+        if (uPan > 0.001) {
+          pn = panField(vWPos.xz / PK);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.9, 0.93), uPan);
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.45, wetK);\nroughnessFactor = mix(roughnessFactor, mix(mix(0.15, 0.065, step(pn.e, 1.0)), 0.34, pn.groove), uPan);',
+      )
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 1.0, uPan);')
+      .replace(
+        '#include <normal_fragment_maps>',
+        '#include <normal_fragment_maps>\nif (uPan > 0.001) normal = bumpNormal(-vViewPosition, normal, pn.h * PK * uPan, faceDirection);',
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        // The new steel already reflects the panyard it is about to become: a dark yard, the lamp
+        // overhead, a ring of warm bulbs.
+        `if (uPan > 0.001) {
+          vec3 Rw = normalize((vec4(reflect(-normalize(vViewPosition), normal), 0.0) * viewMatrix).xyz);
+          float el = Rw.y;
+          float az = atan(Rw.z, Rw.x);
+          vec3 yard = mix(vec3(0.015, 0.012, 0.014), vec3(0.2, 0.12, 0.07), smoothstep(-0.1, 0.7, el));
+          yard += vec3(1.0, 0.82, 0.6) * pow(max(el, 0.0), 80.0) * 5.0;
+          yard += vec3(1.0, 0.68, 0.38) * exp(-pow((el - 0.3) / 0.07, 2.0)) * (0.25 + 3.5 * pow(0.5 + 0.5 * cos(az * 44.0), 30.0));
+          outgoingLight = mix(outgoingLight, yard * diffuseColor.rgb + totalEmissiveRadiance, uPan * 0.9);
+        }
+        #include <opaque_fragment>`,
+      )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        float line = smoothstep(0.86, 0.985, vCrest);
-        float shoreline = smoothstep(0.35, 0.0, abs(vH - 0.05));
-        totalEmissiveRadiance += uGlowColor * uIslandGlow * (line * 1.6 + shoreline * 0.25);`,
+        float under = smoothstep(0.02, -0.14, vWPos.y);
+        totalEmissiveRadiance += causticLight(vWPos.xz * 0.9, uTime) * uCaust * 0.2 * under;
+        totalEmissiveRadiance += noteGlow(pn) * uNotes;
+        ${kind === 'isle' ? 'totalEmissiveRadiance += uGlowColor * uGlow * exp(-abs(dB - 0.03) * 24.0) * 2.4;' : ''}`,
       );
   };
-  const ring = new THREE.Mesh(ringGeo, ringMaterial);
+  return m;
+}
+
+// ---- vegetation and villages
+function puffGeometry(w: number, h: number) {
+  const g = new THREE.SphereGeometry(1, w, h);
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const k = 1 + 0.22 * (noise2(x * 2.3 + z * 1.1, y * 2.3 - z * 0.7) - 0.5) * 2;
+    p.setXYZ(i, x * k, y * k * 0.78 + 0.1, z * k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function palmGeometry() {
+  const pos: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const trunk = new THREE.Color('#8a6a48');
+  const leafA = new THREE.Color('#2c6420');
+  const leafB = new THREE.Color('#7aa83a');
+  const sides = 5, rows = 5;
+  for (let j = 0; j <= rows; j++) {
+    const t = j / rows;
+    const rad = 0.035 * (1 - 0.45 * t);
+    const shade = j % 2 ? 1 : 0.8;
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * TAU;
+      pos.push(0.12 * t * t + Math.cos(a) * rad, t, Math.sin(a) * rad);
+      col.push(trunk.r * shade, trunk.g * shade, trunk.b * shade);
+    }
+  }
+  for (let j = 0; j < rows; j++) for (let i = 0; i < sides; i++) {
+    const a = j * sides + i, b = j * sides + ((i + 1) % sides);
+    idx.push(a, a + sides, b, b, a + sides, b + sides);
+  }
+  const fronds = 7, steps = 4;
+  const c = new THREE.Color();
+  for (let f = 0; f < fronds; f++) {
+    const a = (f / fronds) * TAU + 0.3 * Math.sin(f * 2.1);
+    const len = 0.44 + 0.08 * Math.sin(f * 1.7);
+    const base = pos.length / 3;
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      const r = len * t;
+      const y = 1 + (0.2 * t - 0.5 * t * t) * len * 1.5;
+      const w = 0.085 * Math.sin(Math.PI * Math.min(t * 1.08, 1)) + 0.008;
+      const cx = 0.12 + Math.cos(a) * r, cz = Math.sin(a) * r;
+      const px = -Math.sin(a) * w, pz = Math.cos(a) * w;
+      pos.push(cx + px, y - w * 0.35, cz + pz, cx, y + w * 0.12, cz, cx - px, y - w * 0.35, cz - pz);
+      c.copy(leafA).lerp(leafB, t * 0.85);
+      col.push(c.r, c.g, c.b, c.r * 1.08, c.g * 1.08, c.b * 1.08, c.r, c.g, c.b);
+    }
+    for (let k = 0; k < steps; k++) {
+      const p = base + k * 3;
+      idx.push(p, p + 3, p + 1, p + 1, p + 3, p + 4, p + 1, p + 4, p + 2, p + 2, p + 4, p + 5);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+function houseGeometries() {
+  const walls = new THREE.BoxGeometry(1, 0.75, 0.8);
+  walls.translate(0, 0.375, 0);
+  const W = 0.6, D = 0.52, Y0 = 0.71, Y1 = 1.16;
+  const quad = (a: number[], b: number[], c: number[], d: number[]) => [...a, ...b, ...c, ...a, ...c, ...d];
+  const roofPos = [
+    ...quad([-W, Y0, -D], [-W, Y1, 0], [W, Y1, 0], [W, Y0, -D]),
+    ...quad([-W, Y0, D], [W, Y0, D], [W, Y1, 0], [-W, Y1, 0]),
+    -0.5, 0.75, -0.4, -0.5, 0.75, 0.4, -0.5, Y1 - 0.02, 0,
+    0.5, 0.75, -0.4, 0.5, Y1 - 0.02, 0, 0.5, 0.75, 0.4,
+  ];
+  const roof = new THREE.BufferGeometry();
+  roof.setAttribute('position', new THREE.Float32BufferAttribute(roofPos, 3));
+  roof.computeVertexNormals();
+  return { walls, roof };
+}
+
+const v2tmp = new THREE.Vector2();
+
+export function createIsland(
+  sky: Record<string, THREE.IUniform>,
+  refl: { tex: THREE.IUniform; matrix: THREE.IUniform; on: THREE.IUniform },
+  quality: { octaves: number; tier?: string },
+): Island {
+  const group = new THREE.Group();
+  const shore = makeShoreTexture();
+  const tier = quality.tier ?? 'high';
+  const Q =
+    tier === 'high'
+      ? { grid: 300, ang: 720, puff: 1, puffSeg: [10, 7], palms: 1 }
+      : tier === 'medium'
+        ? { grid: 220, ang: 560, puff: 0.6, puffSeg: [8, 6], palms: 0.7 }
+        : { grid: 160, ang: 420, puff: 0.35, puffSeg: [6, 4], palms: 0.45 };
+  const rand = rng(1776);
+
+  // ---- baked maps: R = signed distance to the ₿ shore, G = lagoon depth
+  const sdf = bitcoinSdf();
+  const sampleD = (x: number, z: number) => {
+    const fx = ((x + EXT) / (2 * EXT)) * MAP_N - 0.5;
+    const fz = ((z + EXT) / (2 * EXT)) * MAP_N - 0.5;
+    const ix = Math.max(0, Math.min(MAP_N - 2, Math.floor(fx)));
+    const iz = Math.max(0, Math.min(MAP_N - 2, Math.floor(fz)));
+    const tx = Math.min(Math.max(fx - ix, 0), 1), tz = Math.min(Math.max(fz - iz, 0), 1);
+    const a = sdf[iz * MAP_N + ix], b = sdf[iz * MAP_N + ix + 1], c = sdf[(iz + 1) * MAP_N + ix], d = sdf[(iz + 1) * MAP_N + ix + 1];
+    return a + (b - a) * tx + (c - a) * tz + (a - b - c + d) * tx * tz;
+  };
+  const isleHeight = (x: number, z: number) => {
+    const d = sampleD(x, z);
+    let h: number;
+    if (d >= 0) {
+      const rise = smooth(0.26, 1.15, d);
+      h = -0.05 + 0.3 * smooth(0, 0.3, d) + rise * (0.5 + 0.9 * noise2(x * 0.42 + 3.1, z * 0.42 - 1.7));
+      h += 0.05 * (noise2(x * 2.1, z * 2.1) - 0.5) * rise;
+    } else {
+      const w = -d;
+      h = Math.max(-1.12, -0.05 - 0.55 * Math.min(w, 0.6) - 0.3 * Math.max(w - 0.6, 0));
+    }
+    const r = Math.hypot(x, z);
+    if (r > 10) h += (-2.6 - h) * smooth(10, 10.7, r);
+    return h;
+  };
+  const ringH = (x: number, z: number) => islandHeight(Math.hypot(x, z), Math.atan2(z, x)).h;
+  const mapData = new Uint8Array(MAP_N * MAP_N * 4);
+  for (let iz = 0; iz < MAP_N; iz++) {
+    const z = ((iz + 0.5) / MAP_N) * 2 * EXT - EXT;
+    for (let ix = 0; ix < MAP_N; ix++) {
+      const x = ((ix + 0.5) / MAP_N) * 2 * EXT - EXT;
+      const i = iz * MAP_N + ix;
+      const r = Math.hypot(x, z);
+      let h = r < 10.6 ? isleHeight(x, z) : -3;
+      if (r > 7.6) h = Math.max(h, ringH(x, z));
+      mapData[i * 4] = Math.round(Math.min(Math.max(sdf[i] / 4 + 0.5, 0), 1) * 255);
+      mapData[i * 4 + 1] = Math.round(Math.min(Math.max(-h / 2, 0), 1) * 255);
+      mapData[i * 4 + 2] = 0;
+      mapData[i * 4 + 3] = 255;
+    }
+  }
+  const map = new THREE.DataTexture(mapData, MAP_N, MAP_N, THREE.RGBAFormat);
+  map.magFilter = THREE.LinearFilter;
+  map.minFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+
+  const terrainU: Record<string, THREE.IUniform> = {
+    uMap: { value: map },
+    uTime: { value: 0 },
+    uCaust: { value: 0.5 },
+    uGlow: { value: 0 },
+    uGlowColor: { value: new THREE.Color('#ffb511') },
+    uPan: { value: 0 },
+    uRise: { value: 0 },
+    uNotes: { value: 0 },
+    uDrain: { value: 0 },
+  };
+  // Houses, trees and palms shrink into the ground as the island turns to steel.
+  const sinkU = { value: 0 };
+  const sinkable = (m: THREE.Material, key: string) => {
+    const prev = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      prev.call(m, sh, r);
+      sh.uniforms.uSink = sinkU;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uSink;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed *= 1.0 - uSink;');
+    };
+    m.customProgramCacheKey = () => 'ib-sink-' + key;
+  };
+
+  // ---- the ring of cliffs
+  const ringGeo = buildRingGeometry(Q.ang);
+  const ring = new THREE.Mesh(ringGeo, terrainMaterial('ring', terrainU));
+  ring.castShadow = true;
+  ring.receiveShadow = true;
   ring.layers.enable(1);
   group.add(ring);
 
-  // --- lagoon floor and the coin
-  const causticU: Record<string, THREE.IUniform> = {
-    uCaust: { value: 0.5 },
-    uCoinGlow: { value: 0 },
-    uCoinColor: { value: new THREE.Color('#ffb511').multiplyScalar(1.6) },
-    uCTime: { value: 0 },
+  // ---- the ₿ and the lagoon floor
+  const isleGeo = new THREE.PlaneGeometry(21.6, 21.6, Q.grid, Q.grid);
+  isleGeo.rotateX(-Math.PI / 2);
+  const ip = isleGeo.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < ip.count; i++) ip.setY(i, isleHeight(ip.getX(i), ip.getZ(i)));
+  isleGeo.computeVertexNormals();
+  const isle = new THREE.Mesh(isleGeo, terrainMaterial('isle', terrainU));
+  isle.castShadow = true;
+  isle.receiveShadow = true;
+  group.add(isle);
+
+  // ---- villages (placed first so the jungle can leave room for them)
+  const houses: Array<{ x: number; z: number; y: number; yaw: number; s: number }> = [];
+  const free = (x: number, z: number, min: number) => houses.every((h) => (h.x - x) ** 2 + (h.z - z) ** 2 > min * min);
+  const villageAt = (cx: number, cz: number, count: number, ok: (x: number, z: number) => number | null) => {
+    for (let t = 0, n = 0; t < count * 14 && n < count; t++) {
+      const a = rand() * TAU, rr = Math.sqrt(rand()) * 1.05;
+      const x = cx + Math.cos(a) * rr, z = cz + Math.sin(a) * rr;
+      const y = ok(x, z);
+      if (y === null || !free(x, z, 0.3)) continue;
+      houses.push({ x, z, y, yaw: rand() * TAU, s: 0.19 + rand() * 0.09 });
+      n++;
+    }
   };
-  const floorMaterial = causticMaterial(
-    { color: new THREE.Color('#9fe0d8'), metalness: 0.1, roughness: 0.7, envMapIntensity: 0.5 },
-    causticU,
-    false,
-  );
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(11.2, 96), floorMaterial);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -1.05;
-  floor.layers.enable(1);
-  group.add(floor);
-
-  const coinMaterial = causticMaterial(
-    { color: new THREE.Color('#ffcf73'), metalness: 1, roughness: 0.16, clearcoat: 0.6, clearcoatRoughness: 0.05, envMapIntensity: 1.2 },
-    causticU,
-    true,
-  );
-  const coinGeo = new THREE.ExtrudeGeometry(bitcoinShapes(), {
-    depth: 9,
-    bevelEnabled: true,
-    bevelThickness: 2.4,
-    bevelSize: 2.2,
-    bevelSegments: 4,
-    curveSegments: 18,
+  const onIsle = (x: number, z: number) => {
+    const d = sampleD(x, z);
+    return d > 0.24 && d < 1.25 ? isleHeight(x, z) : null;
+  };
+  const centers: Array<[number, number]> = [];
+  for (let t = 0; t < 400 && centers.length < 8; t++) {
+    const x = (rand() - 0.5) * 12, z = (rand() - 0.5) * 14;
+    const d = sampleD(x, z);
+    if (d < 0.35 || d > 0.85) continue;
+    if (centers.some(([a, b]) => (a - x) ** 2 + (b - z) ** 2 < 2.6 * 2.6)) continue;
+    centers.push([x, z]);
+  }
+  for (const [x, z] of centers) villageAt(x, z, 10 + Math.floor(rand() * 9), onIsle);
+  for (const th of [0.9, 2.75, -1.25]) {
+    const rc = ringCenter(th), w = ringScale(th);
+    const s0 = -2.05;
+    villageAt(Math.cos(th) * (rc + s0 * w), Math.sin(th) * (rc + s0 * w), 11, (x, z) => {
+      const r = Math.hypot(x, z), a = Math.atan2(z, x);
+      const s = (r - ringCenter(a)) / ringScale(a);
+      if (s < -2.3 || s > -1.45) return null;
+      const h = islandHeight(r, a).h;
+      return h > 0.22 ? h : null;
+    });
+  }
+  const { walls: wallGeo, roof: roofGeo } = houseGeometries();
+  const wallMat = new THREE.MeshStandardMaterial({ roughness: 0.75, envMapIntensity: 0.6 });
+  const lightsU = { value: 0 };
+  wallMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uLights = lightsU;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aLit;\nvarying float vLit;\nvarying vec2 vHouseUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;\nvHouseUv = uv;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uLights;\nvarying float vLit;\nvarying vec2 vHouseUv;')
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        float win = step(0.22, fract(vHouseUv.x * 2.0)) * step(fract(vHouseUv.x * 2.0), 0.72) * step(0.3, vHouseUv.y) * step(vHouseUv.y, 0.72);
+        totalEmissiveRadiance += vec3(1.0, 0.7, 0.36) * uLights * vLit * (win * 3.2 + 0.18);`,
+      );
+  };
+  const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.6, envMapIntensity: 0.7, side: THREE.DoubleSide });
+  sinkable(wallMat, 'wall');
+  sinkable(roofMat, 'roof');
+  const walls = new THREE.InstancedMesh(wallGeo, wallMat, houses.length);
+  const roofs = new THREE.InstancedMesh(roofGeo, roofMat, houses.length);
+  const wallColors = ['#f7d6a0', '#f28c8c', '#8fd3e8', '#f5f0e6', '#ffd166', '#b8e0a8', '#f4a261', '#e8a0c8', '#fdfdfd'];
+  const roofColors = ['#b5412e', '#c8553d', '#8a3b2a', '#e8e4dc', '#2f6f8f', '#d9822b'];
+  const lit = new Float32Array(houses.length);
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const v3 = new THREE.Vector3();
+  const sc = new THREE.Vector3();
+  const col = new THREE.Color();
+  houses.forEach((h, i) => {
+    q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, h.yaw);
+    m4.compose(v3.set(h.x, h.y - 0.02, h.z), q, sc.set(h.s, h.s, h.s));
+    walls.setMatrixAt(i, m4);
+    roofs.setMatrixAt(i, m4);
+    walls.setColorAt(i, col.set(wallColors[Math.floor(rand() * wallColors.length)]));
+    roofs.setColorAt(i, col.set(roofColors[Math.floor(rand() * roofColors.length)]));
+    lit[i] = rand() < 0.78 ? 0.6 + rand() * 0.6 : 0;
   });
-  coinGeo.center();
-  const coin = new THREE.Mesh(coinGeo, coinMaterial);
-  const s = 9.2 / 132;
-  coin.scale.set(s, s, s);
-  coin.rotation.order = 'YXZ';
-  coin.rotation.x = -Math.PI / 2;
-  coin.rotation.y = 0;
-  coin.rotation.z = -0.24; // the logo's tilt
-  coin.position.set(0, -1.05 + (9 * s) / 2 + 0.05, 0.4);
-  coin.layers.enable(1);
-  // Drawn between the water's tint and its surface passes (see causticMaterial).
-  coinMaterial.transparent = true;
-  coinMaterial.depthWrite = true;
-  coin.renderOrder = 2.5;
-  group.add(coin);
+  wallGeo.setAttribute('aLit', new THREE.InstancedBufferAttribute(lit, 1));
+  walls.castShadow = roofs.castShadow = true;
+  walls.receiveShadow = roofs.receiveShadow = true;
+  group.add(walls, roofs);
 
-  // --- lagoon water: a multiply pass (absorption) then an additive pass (reflection, glints)
+  // ---- jungle canopy: lumpy puffs over the ₿ and the ring's top and inner slopes
+  type Puff = { x: number; y: number; z: number; r: number };
+  const puffs: Puff[] = [];
+  const nearHouse = (x: number, z: number) => houses.some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < 0.1);
+  const stepIsle = 0.2 / Math.sqrt(Q.puff);
+  for (let x = -7; x < 7; x += stepIsle) {
+    for (let z = -7.5; z < 7.5; z += stepIsle) {
+      const px = x + (rand() - 0.5) * stepIsle, pz = z + (rand() - 0.5) * stepIsle;
+      const d = sampleD(px, pz);
+      if (d < 0.34 + rand() * 0.16 || nearHouse(px, pz)) continue;
+      if (noise2(px * 0.9 + 7.0, pz * 0.9) < 0.2) continue;
+      const r = (0.15 + rand() * 0.14) * (0.8 + 0.4 * smooth(0.5, 1.4, d));
+      puffs.push({ x: px, y: isleHeight(px, pz) + r * 0.3, z: pz, r });
+    }
+  }
+  const stepRing = 0.3 / Math.sqrt(Q.puff);
+  for (let a = 0; a < TAU; a += stepRing / RING_R) {
+    for (let s = -2.25; s < 0.8; s += stepRing / 1.05) {
+      const th = a + (rand() - 0.5) * (stepRing / RING_R);
+      const ss = s + (rand() - 0.5) * stepRing;
+      if (ss > 0.78) continue;
+      const [x, h, z] = ringPoint(ss, th);
+      if (h < 0.4 || nearHouse(x, z) || noise2(x * 0.7, z * 0.7 + 5.0) < 0.16) continue;
+      const r = 0.19 + rand() * 0.2;
+      puffs.push({ x, y: h + r * 0.28, z, r });
+    }
+  }
+  const puffMat = new THREE.MeshStandardMaterial({ roughness: 0.88, envMapIntensity: 0.75 });
+  puffMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vPuffY;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPuffY = normal.y;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vPuffY;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.45 + 0.55 * smoothstep(-0.75, 0.85, vPuffY);');
+  };
+  sinkable(puffMat, 'puff');
+  const canopy = new THREE.InstancedMesh(puffGeometry(Q.puffSeg[0], Q.puffSeg[1]), puffMat, puffs.length);
+  puffs.forEach((p, i) => {
+    q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, rand() * TAU);
+    m4.compose(v3.set(p.x, p.y, p.z), q, sc.set(p.r, p.r * (0.85 + rand() * 0.3), p.r));
+    canopy.setMatrixAt(i, m4);
+    canopy.setColorAt(i, col.setHSL(0.25 + rand() * 0.08, 0.5 + rand() * 0.2, 0.17 + rand() * 0.13));
+  });
+  canopy.castShadow = true;
+  canopy.receiveShadow = true;
+  group.add(canopy);
+
+  // ---- palms along the beaches
+  const palmSpots: Array<[number, number, number]> = [];
+  for (let t = 0; t < 4000 && palmSpots.length < 150 * Q.palms; t++) {
+    const x = (rand() - 0.5) * 13, z = (rand() - 0.5) * 15;
+    const d = sampleD(x, z);
+    if (d < 0.1 || d > 0.42 || nearHouse(x, z)) continue;
+    if (palmSpots.some(([a, , b]) => (a - x) ** 2 + (b - z) ** 2 < 0.09)) continue;
+    palmSpots.push([x, isleHeight(x, z), z]);
+  }
+  for (let a = 0; a < TAU; a += 0.055 / Q.palms) {
+    const th = a + rand() * 0.03;
+    if (channel(th) > 0.05) continue;
+    const s = -2.3 + rand() * 0.45;
+    const rr = ringCenter(th) + s * ringScale(th);
+    const x = Math.cos(th) * rr, z = Math.sin(th) * rr;
+    const h = islandHeight(rr, th).h;
+    if (h < 0.15 || nearHouse(x, z)) continue;
+    palmSpots.push([x, h, z]);
+  }
+  const palmMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide, envMapIntensity: 0.7 });
+  sinkable(palmMat, 'palm');
+  const palms = new THREE.InstancedMesh(palmGeometry(), palmMat, palmSpots.length);
+  const e = new THREE.Euler();
+  palmSpots.forEach(([x, y, z], i) => {
+    const s = 0.5 + rand() * 0.3;
+    e.set((rand() - 0.5) * 0.25, rand() * TAU, (rand() - 0.5) * 0.25);
+    q.setFromEuler(e);
+    m4.compose(v3.set(x, y - 0.02, z), q, sc.set(s, s, s));
+    palms.setMatrixAt(i, m4);
+    palms.setColorAt(i, col.setRGB(0.85 + rand() * 0.25, 0.85 + rand() * 0.25, 0.85 + rand() * 0.2));
+  });
+  palms.castShadow = true;
+  group.add(palms);
+
+  // ---- waterfalls off the seaward cliffs, with mist where they land
+  const timeU = terrainU.uTime;
+  const sunU = { value: 1 };
+  const viewH = { value: 900 };
+  const FALLS = [1.13, 1.6, 2.06, 0.42];
+  const fallPos: number[] = [];
+  const fallUv: number[] = [];
+  const fallIdx: number[] = [];
+  const mistPos: number[] = [];
+  const mistData: number[] = [];
+  FALLS.forEach((th, f) => {
+    const lip = ringPoint(0.84, th);
+    const rLip = Math.hypot(lip[0], lip[2]);
+    const top = lip[1] + 0.03;
+    const width = 0.42 + 0.14 * (f % 2);
+    const rows = 16, cols = 3;
+    const base = fallPos.length / 3;
+    for (let j = 0; j <= rows; j++) {
+      const v = j / rows;
+      const y = top + (-0.02 - top) * v;
+      const r = rLip + 0.04 + 0.42 * Math.pow(v, 1.6);
+      for (let i = 0; i <= cols; i++) {
+        const u = i / cols;
+        const a = th + ((u - 0.5) * width * (1 + 0.5 * v)) / r;
+        fallPos.push(Math.cos(a) * r, y, Math.sin(a) * r);
+        fallUv.push(u, v);
+      }
+    }
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const a = base + j * (cols + 1) + i, b = a + cols + 1;
+      fallIdx.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+    const br = rLip + 0.55;
+    for (let m = 0; m < 34; m++) {
+      mistPos.push(Math.cos(th) * br, 0.02, Math.sin(th) * br);
+      mistData.push(rand() * TAU, rand(), 0.3 + rand() * 0.3, rand());
+    }
+  });
+  const fallGeo = new THREE.BufferGeometry();
+  fallGeo.setAttribute('position', new THREE.Float32BufferAttribute(fallPos, 3));
+  fallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(fallUv, 2));
+  fallGeo.setIndex(fallIdx);
+  const fallMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: timeU, uSun: sunU },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: /* glsl */ `
+      #define FBM_OCTAVES 2
+      ${NOISE}
+      uniform float uTime;
+      uniform float uSun;
+      varying vec2 vUv;
+      void main() {
+        float u = vUv.x, v = vUv.y;
+        float edge = smoothstep(0.0, 0.28, u) * smoothstep(1.0, 0.72, u);
+        float streak = vnoise(vec2(u * 14.0, v * 2.4 - uTime * 2.6)) * 0.6 + vnoise(vec2(u * 33.0, v * 6.0 - uTime * 4.3)) * 0.4;
+        float a = edge * (0.3 + 0.7 * smoothstep(0.3, 0.78, streak)) * smoothstep(0.0, 0.05, v);
+        float foam = smoothstep(0.72, 1.0, v);
+        a = mix(a, edge * 0.85, foam);
+        vec3 c = mix(vec3(0.74, 0.86, 0.94), vec3(1.0), streak * 0.6 + foam * 0.4);
+        gl_FragColor = vec4(c * (0.08 + 0.95 * uSun * uSun), a * 0.9);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const falls = new THREE.Mesh(fallGeo, fallMat);
+  falls.renderOrder = 4;
+  group.add(falls);
+
+  const mistGeo = new THREE.BufferGeometry();
+  mistGeo.setAttribute('position', new THREE.Float32BufferAttribute(mistPos, 3));
+  mistGeo.setAttribute('aMist', new THREE.Float32BufferAttribute(mistData, 4));
+  const mistMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: timeU, uSun: sunU, uViewH: viewH },
+    vertexShader: /* glsl */ `
+      attribute vec4 aMist;
+      uniform float uTime;
+      uniform float uViewH;
+      varying float vA;
+      void main() {
+        float ph = fract(aMist.y + uTime * 0.11 * (0.7 + aMist.w));
+        vec3 p = position + vec3(cos(aMist.x) * (0.12 + ph * 0.6), ph * 1.2, sin(aMist.x) * (0.12 + ph * 0.6));
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        vA = sin(ph * 3.14159) * 0.22;
+        gl_PointSize = clamp(aMist.z * (0.6 + ph) * projectionMatrix[1][1] * uViewH * 0.5 / -mv.z, 1.0, 180.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uSun;
+      varying float vA;
+      void main() {
+        float a = smoothstep(0.5, 0.0, length(gl_PointCoord - 0.5));
+        gl_FragColor = vec4(vec3(0.92, 0.96, 1.0) * (0.1 + 0.9 * uSun), a * a * vA * uSun);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+  });
+  const mist = new THREE.Points(mistGeo, mistMat);
+  mist.renderOrder = 5;
+  mist.frustumCulled = false;
+  mist.onBeforeRender = (r) => {
+    viewH.value = r.getDrawingBufferSize(v2tmp).y;
+  };
+  group.add(mist);
+
+  // ---- lamps: village windows and a lantern path along the cliff tops, lit after dark
+  const lampPos: number[] = [];
+  const lampSeed: number[] = [];
+  houses.forEach((h) => {
+    if (rand() < 0.6) {
+      lampPos.push(h.x + (rand() - 0.5) * 0.2, h.y + 0.16, h.z + (rand() - 0.5) * 0.2);
+      lampSeed.push(rand());
+    }
+  });
+  for (let a = 0; a < TAU; a += 0.045) {
+    if (channel(a) > 0.02) continue;
+    const rr = ringCenter(a) + 0.15 * ringScale(a);
+    lampPos.push(Math.cos(a) * rr, islandHeight(rr, a).h + 0.12, Math.sin(a) * rr);
+    lampSeed.push(rand());
+  }
+  const lampGeo = new THREE.BufferGeometry();
+  lampGeo.setAttribute('position', new THREE.Float32BufferAttribute(lampPos, 3));
+  lampGeo.setAttribute('aSeed', new THREE.Float32BufferAttribute(lampSeed, 1));
+  const lampMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: timeU, uLights: lightsU, uViewH: viewH },
+    vertexShader: /* glsl */ `
+      attribute float aSeed;
+      uniform float uTime;
+      uniform float uLights;
+      uniform float uViewH;
+      varying float vA;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+        vA = uLights * (0.8 + 0.2 * sin(uTime * (2.0 + aSeed * 3.0) + aSeed * 40.0));
+        gl_PointSize = clamp(0.2 * projectionMatrix[1][1] * uViewH * 0.5 / -mv.z, 1.5, 40.0) * step(0.002, uLights);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying float vA;
+      void main() {
+        vec2 q = gl_PointCoord - 0.5;
+        float r2 = dot(q, q) * 4.0;
+        float a = exp(-r2 * 5.0) + 0.7 * exp(-r2 * 40.0);
+        gl_FragColor = vec4(vec3(1.0, 0.68, 0.34) * a * vA * 2.4, 1.0);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const lamps = new THREE.Points(lampGeo, lampMat);
+  lamps.renderOrder = 6;
+  lamps.frustumCulled = false;
+  group.add(lamps);
+
+  // ---- lagoon water: a multiply pass (absorption by depth) then an additive pass (reflection, glints)
   const lagoonUniforms: Record<string, THREE.IUniform> = {
     ...sky,
     uShore: { value: shore },
+    uMap: { value: map },
     uReflTex: refl.tex,
     uReflMatrix: refl.matrix,
     uReflOn: refl.on,
@@ -393,6 +1094,7 @@ export function createIsland(sky: Record<string, THREE.IUniform>, refl: { tex: T
     ${NOISE}
     ${SKY}
     ${SHORE_GLSL}
+    uniform sampler2D uMap;
     uniform sampler2D uReflTex;
     uniform float uReflOn;
     uniform float uLagoonGlow;
@@ -410,6 +1112,11 @@ export function createIsland(sky: Record<string, THREE.IUniform>, refl: { tex: T
       g += vec2(-0.93, -0.36) * cos(dot(p, vec2(-0.93, -0.36)) * 6.3 + t * 2.9) * 0.012;
       return normalize(vec3(-g.x, 1.0, -g.y));
     }
+    // The lagoon hands over to the open sea where the ring opens.
+    void lagoonClip() {
+      if (length(vW.xz) > shoreRadii(vW.xz).x - 0.6) discard;
+    }
+    float lagoonDepth() { return texture2D(uMap, (vW.xz + ${EXT}.0) / ${2 * EXT}.0).g * 2.0; }
   `;
   const lagoonMul = new THREE.ShaderMaterial({
     uniforms: lagoonUniforms,
@@ -417,13 +1124,15 @@ export function createIsland(sky: Record<string, THREE.IUniform>, refl: { tex: T
     fragmentShader: /* glsl */ `
       ${lagoonCommon}
       void main() {
+        lagoonClip();
         vec3 N = lagoonNormal(vW.xz);
         vec3 V = normalize(cameraPosition - vW);
         float F = 0.02 + 0.98 * pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 5.0);
-        // Light that makes it down and back up through clear tropical water.
-        vec3 trans = mix(vec3(1.0), uShallow * 1.1 + 0.08, 0.5);
-        trans = clamp(trans, 0.0, 1.0) * (1.0 - F);
-        gl_FragColor = vec4(trans, 1.0);
+        // Light that makes it down to the sand and back up through clear tropical water.
+        float path = lagoonDepth() * (0.7 + 0.5 / max(V.y, 0.22));
+        vec3 trans = exp(-path * vec3(2.4, 0.42, 0.46));
+        trans = mix(trans, trans * (uShallow * 1.15 + 0.1), 0.35);
+        gl_FragColor = vec4(clamp(trans, 0.0, 1.0) * (1.0 - F), 1.0);
       }
     `,
     transparent: true,
@@ -439,6 +1148,7 @@ export function createIsland(sky: Record<string, THREE.IUniform>, refl: { tex: T
     fragmentShader: /* glsl */ `
       ${lagoonCommon}
       void main() {
+        lagoonClip();
         vec3 N = lagoonNormal(vW.xz);
         vec3 V = normalize(cameraPosition - vW);
         float F = 0.02 + 0.98 * pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 5.0);
@@ -453,8 +1163,9 @@ export function createIsland(sky: Record<string, THREE.IUniform>, refl: { tex: T
         }
         float sv = sunVisibility();
         float spec = pow(max(dot(R, uSunDir), 0.0), 600.0) * 40.0 * sv;
-        vec3 scatter = uShallow * (0.04 + 0.1 * uSunUp);
-        // Thin bright ring where the lagoon meets the beach.
+        float depth = lagoonDepth();
+        vec3 scatter = uShallow * (0.03 + 0.09 * uSunUp) * smoothstep(0.0, 0.8, depth);
+        // Thin bright ring where the lagoon meets the ring's beach.
         vec2 sr = shoreRadii(vW.xz);
         float rr = length(vW.xz);
         float foam = smoothstep(sr.y - 0.9, sr.y + 0.05, rr) * (0.5 + 0.5 * vnoise(vW.xz * 3.0 + uTime * 0.6));
@@ -467,7 +1178,7 @@ export function createIsland(sky: Record<string, THREE.IUniform>, refl: { tex: T
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
-  const lagoonGeo = new THREE.CircleGeometry(11, 128);
+  const lagoonGeo = new THREE.CircleGeometry(12.6, 160);
   lagoonGeo.rotateX(-Math.PI / 2);
   const lagoon1 = new THREE.Mesh(lagoonGeo, lagoonMul);
   const lagoon2 = new THREE.Mesh(lagoonGeo, lagoonAdd);
@@ -478,21 +1189,41 @@ export function createIsland(sky: Record<string, THREE.IUniform>, refl: { tex: T
   // A black twin of the ring for the light-shaft occlusion pass.
   const occluder = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0x000000 }));
 
+  const gold = new THREE.Color('#ffb511');
+  const electric = new THREE.Color('#8fd8ff');
   return {
     group,
-    ringMaterial,
-    floorMaterial,
-    coinMaterial,
     lagoonMul,
     lagoonAdd,
     shore,
     occluder,
     update(st) {
-      glowU.value = st.islandGlow;
-      causticU.uCaust.value = st.caustics;
-      causticU.uCoinGlow.value = st.coin;
-      causticU.uCTime.value = st.time;
-      (causticU.uCoinColor.value as THREE.Color).set(st.electric > 0.5 ? '#8fd8ff' : '#ffb511').multiplyScalar(1.6);
+      const mo = st.morph ?? { rise: 0, sink: 0, drain: 0, pan: 0, notes: 0 };
+      timeU.value = st.time;
+      terrainU.uCaust.value = st.caustics * (1 - mo.rise);
+      // The ₿'s shoreline glows after dark, and in electric blue when the lightning charges it.
+      // As the island turns into a pan the outline flares gold, then hands its light to the notes.
+      const glow = st.coin * Math.max(1 - 0.85 * st.sunUp, st.electric);
+      terrainU.uGlow.value = glow + (1.3 - glow) * smooth(0, 0.5, mo.pan) * (1 - mo.notes);
+      (terrainU.uGlowColor.value as THREE.Color).copy(st.electric > 0.5 ? electric : gold).multiplyScalar(1.6);
+      lightsU.value = st.islandGlow * (1 - mo.sink);
+      sunU.value = (0.15 + 0.85 * st.sunUp) * (1 - mo.sink);
+      group.position.y = PAN_RISE * mo.rise;
+      terrainU.uRise.value = group.position.y;
+      terrainU.uPan.value = mo.pan;
+      terrainU.uNotes.value = mo.notes;
+      terrainU.uDrain.value = mo.drain;
+      sinkU.value = mo.sink;
+      [walls, roofs, canopy, palms].forEach((m) => {
+        m.visible = mo.sink < 0.999;
+        m.castShadow = mo.sink < 0.01;
+      });
+      falls.visible = mist.visible = mo.sink < 0.6;
+      lagoon1.position.y = lagoon2.position.y = -2.6 * mo.drain;
+      lagoon1.visible = lagoon2.visible = mo.drain < 0.99;
+      ring.castShadow = isle.castShadow = mo.pan < 0.01;
+      occluder.visible = mo.pan < 0.01;
+      occluder.position.y = group.position.y;
       lagoonUniforms.uLagoonGlow.value = st.lagoonGlow;
       lagoonUniforms.uElectric.value = st.electric;
       lagoonUniforms.uSunUp.value = st.sunUp;

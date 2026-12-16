@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { NOISE } from '../glsl';
 import {
   BUMP,
+  PAN_DEPTH,
+  PAN_FIELD,
+  PAN_R,
   MIRROR_READ,
   Mirror,
   bakeEnv,
@@ -23,11 +26,70 @@ import {
 
 const N = 12;
 const RING = 2.3;
-const R = 0.29;
-const DEPTH = 0.105;
+const R = PAN_R;
+const DEPTH = PAN_DEPTH;
 const FLOOR_RING = 1.55;
 const HERO = Math.PI / 2;
 const DEG = Math.PI / 180;
+const TILT = 15 * DEG;
+const LEAD = 0.14; // strikes are scheduled this far ahead so the sticks can swing down to them
+const hash = (n: number) => {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
+
+// The hero pan, where the island's last frame becomes the panyard's first.
+const heroOut = new THREE.Vector3(Math.cos(HERO), 0, Math.sin(HERO));
+export const HERO_PAN = {
+  pos: new THREE.Vector3(heroOut.x * RING, 0.93, heroOut.z * RING),
+  quat: new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(0, Math.cos(TILT), 0).addScaledVector(heroOut, Math.sin(TILT)).normalize(),
+  ),
+};
+const heroPt = (x: number, y: number, z: number): [number, number, number] => {
+  const v = new THREE.Vector3(x, y, z).applyQuaternion(HERO_PAN.quat).add(HERO_PAN.pos);
+  return [v.x, v.y, v.z];
+};
+
+// Straight down into the hero pan, then up and back over its player until the whole band is in view.
+export const PANYARD_SHOTS: Shot[] = [
+  { p: -0.62, cam: heroPt(0, 0.95, 0.12), look: heroPt(0, -0.03, 0), fov: 30, focus: 0.95, aperture: 0.1, shift: 0, tall: 0 },
+  { p: -0.4, cam: heroPt(0, 0.88, 0.11), look: heroPt(0, -0.03, 0), fov: 30, focus: 0.88, aperture: 0.12, shift: 0, tall: 0 },
+  { p: -0.2, cam: heroPt(0, 2.1, -0.3), look: heroPt(0, 0, -0.1), fov: 32, focus: 2.05, aperture: 0.3, shift: 0.1, tall: 0.05 },
+  { p: 0.08, cam: [1.8, 2.75, 5.5], look: [0, 0.8, 0.9], fov: 34, focus: 4.1, aperture: 0.38, shift: 0.34, tall: 0.14 },
+  { p: 0.32, cam: [2.3, 4.7, 4.9], look: [0, 0.4, 0], fov: 36, focus: 6.8, aperture: 0.2, shift: 0.3, tall: 0.1 },
+  { p: 0.62, cam: [0.02, 10.4, 0.36], look: [0, 0, 0], fov: 38, focus: 10.3, aperture: 0.06, shift: 0, tall: 0 },
+];
+
+// ---- the players: one behind each pan, sticks in both hands
+const PLAYER_BACK = 0.46;
+const L_UP = 0.29;
+const L_FORE = 0.27;
+const L_STICK = 0.36;
+const SKIN = ['#4a2c1d', '#5b3523', '#3d2418', '#6b4128', '#4f301f', '#2f1c13'];
+const SHIRT = ['#2a2522', '#7d1b22', '#8c6a17', '#0f4647', '#151519', '#b9b2a3', '#1d335c', '#4f1428', '#8f4a1d', '#1f4524', '#6d665b', '#0c0c0f'];
+const PANTS = ['#1b1b20', '#2b2f3a', '#3a3128', '#15161a'];
+
+function torsoGeometry() {
+  const prof: Array<[number, number]> = [
+    [0.0, 0.0], [0.15, 0.0], [0.16, 0.06], [0.148, 0.18], [0.146, 0.28], [0.164, 0.4], [0.176, 0.47], [0.17, 0.52], [0.148, 0.565], [0.115, 0.6], [0.075, 0.625], [0.054, 0.64], [0.05, 0.72], [0.0, 0.73],
+  ];
+  const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 32);
+  g.scale(1.18, 1, 0.66);
+  return g;
+}
+function limbGeometry(r0: number, r1: number) {
+  const g = new THREE.CylinderGeometry(r1, r0, 1, 10, 1);
+  g.translate(0, 0.5, 0);
+  return g;
+}
+
+interface Arm {
+  note: number;
+  prev: number;
+  at: number;
+}
 
 const PAN_PARS = /* glsl */ `
 uniform float uHit[29];
@@ -35,50 +97,7 @@ uniform float uNow;
 uniform float uLive;
 varying vec3 vPan;
 ${BUMP}
-struct Pan { float h; float id; float e; float groove; };
-vec2 panHash(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.xx + p3.yz) * p3.zy);
-}
-float dimple(vec2 x) {
-  vec2 n = floor(x);
-  vec2 f = fract(x);
-  float d1 = 8.0;
-  for (int j = -1; j <= 1; j++)
-  for (int i = -1; i <= 1; i++) {
-    vec2 g = vec2(float(i), float(j));
-    vec2 r = g + panHash(n + g) * 0.8 + 0.1 - f;
-    d1 = min(d1, dot(r, r));
-  }
-  return d1;
-}
-void noteRing(float r, float th, float n, float rc, float a, float b, float off, float base, inout Pan pn) {
-  float seg = 6.2831853 / n;
-  float k = floor((th - off) / seg + 0.5);
-  float dth = th - (off + k * seg);
-  float e = length(vec2((r - rc) / a, (r * dth) / b));
-  if (e < pn.e) { pn.e = e; pn.id = base + mod(k + n, n); }
-}
-Pan panField(vec2 q) {
-  Pan pn;
-  pn.e = 9.0; pn.id = -1.0; pn.h = 0.0; pn.groove = 0.0;
-  float r = length(q);
-  float th = atan(q.y, q.x);
-  noteRing(r, th, 12.0, 0.232, 0.046, 0.043, 0.0, 0.0, pn);
-  noteRing(r, th, 12.0, 0.150, 0.030, 0.030, 0.2618, 12.0, pn);
-  noteRing(r, th, 5.0, 0.066, 0.029, 0.027, 0.6283, 24.0, pn);
-  float e = pn.e;
-  float inside = step(e, 1.0);
-  float dome = (1.0 - e * e) * inside * 0.0019;
-  float g = exp(-pow((e - 1.08) / 0.055, 2.0));
-  pn.groove = g;
-  float dz = dimple(q * 105.0);
-  float hammer = dz * mix(0.00028, 0.00005, inside);
-  float shoulder = smoothstep(0.268, 0.29, r) * 0.004;
-  pn.h = dome - g * 0.0026 + hammer + shoulder;
-  return pn;
-}
+${PAN_FIELD}
 vec3 panGlow(Pan pn) {
   if (pn.id < 0.0 || uLive < 0.01) return vec3(0.0);
   float age = uNow - uHit[int(pn.id)];
@@ -251,6 +270,8 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
     hits: Float32Array;
     angle: number;
     live: number;
+    arms: [Arm, Arm];
+    nextArm: number;
   }
   const pans: PanItem[] = [];
   const panRoot = new THREE.Group();
@@ -288,9 +309,189 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
       panRoot.add(leg);
     }
     panRoot.add(g);
-    pans.push({ group: g, uniforms, hits, angle: a, live: 0 });
+    pans.push({ group: g, uniforms, hits, angle: a, live: 0, arms: [{ note: 26, prev: 26, at: -100 }, { note: 27, prev: 27, at: -100 }], nextArm: 0 });
   }
   scene.add(panRoot);
+
+  // Note centres in each pan's frame, from the same rings the shader draws.
+  const noteLocal: THREE.Vector3[] = [];
+  const bowlY = (r: number) => -DEPTH * Math.pow(Math.max(1 - (r / R) * (r / R), 0), 1.1);
+  const rings: Array<[number, number, number]> = [
+    [12, 0.232, 0],
+    [12, 0.15, 0.2618],
+    [5, 0.066, 0.6283],
+  ];
+  for (const [n, rc, off] of rings) {
+    for (let k = 0; k < n; k++) {
+      const th = off + (k * Math.PI * 2) / n;
+      noteLocal.push(new THREE.Vector3(Math.cos(th) * rc, bowlY(rc) + 0.004, Math.sin(th) * rc));
+    }
+  }
+
+  const NP = N;
+  const figMat = () => new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0, envMap: env, envMapIntensity: 0.4 });
+  const torsos = new THREE.InstancedMesh(torsoGeometry(), figMat(), NP);
+  const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.1, 18, 14), figMat(), NP);
+  const hair = new THREE.InstancedMesh(new THREE.SphereGeometry(0.104, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), figMat(), NP);
+  const legs = new THREE.InstancedMesh(limbGeometry(0.066, 0.048), figMat(), NP * 2);
+  const shoes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 0.07, 0.25), figMat(), NP * 2);
+  const uppers = new THREE.InstancedMesh(limbGeometry(0.05, 0.042), figMat(), NP * 2);
+  const fores = new THREE.InstancedMesh(limbGeometry(0.038, 0.03), figMat(), NP * 2);
+  const hands = new THREE.InstancedMesh(new THREE.SphereGeometry(0.038, 10, 8), figMat(), NP * 2);
+  const stickMat = new THREE.MeshStandardMaterial({ color: 0xc8a878, roughness: 0.5, envMap: env });
+  const sticks = new THREE.InstancedMesh(limbGeometry(0.0065, 0.0065), stickMat, NP * 2);
+  const tipMat = new THREE.MeshStandardMaterial({ color: 0x8e1b1b, roughness: 0.45, envMap: env });
+  const tips = new THREE.InstancedMesh(new THREE.SphereGeometry(0.017, 10, 8), tipMat, NP * 2);
+  const players = new THREE.Group();
+  players.add(torsos, heads, hair, legs, shoes, uppers, fores, hands, sticks, tips);
+  [torsos, heads, hair, legs, shoes].forEach((m) => (m.castShadow = true));
+  [uppers, fores, hands, sticks, tips, torsos, heads, hair, legs, shoes].forEach((m) => {
+    m.frustumCulled = false;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  });
+  scene.add(players);
+
+  const colour = new THREE.Color();
+  interface Player {
+    pos: THREE.Vector3;
+    yaw: number;
+    scale: number;
+    phase: number;
+    pan: PanItem;
+  }
+  const people: Player[] = pans.map((pan, i) => {
+    const out = new THREE.Vector3(Math.cos(pan.angle), 0, Math.sin(pan.angle));
+    const pos = new THREE.Vector3(pan.group.position.x, 0, pan.group.position.z).addScaledVector(out, PLAYER_BACK);
+    const scale = 0.95 + hash(i * 3.1) * 0.1;
+    const skin = SKIN[i % SKIN.length];
+    torsos.setColorAt(i, colour.set(SHIRT[i % SHIRT.length]));
+    heads.setColorAt(i, colour.set(skin));
+    hair.setColorAt(i, colour.set('#0b0908'));
+    for (const k of [0, 1]) {
+      legs.setColorAt(i * 2 + k, colour.set(PANTS[i % PANTS.length]));
+      shoes.setColorAt(i * 2 + k, colour.set(i % 3 ? '#0e0e10' : '#e8e8e8'));
+      uppers.setColorAt(i * 2 + k, colour.set(SHIRT[i % SHIRT.length]));
+      fores.setColorAt(i * 2 + k, colour.set(skin));
+      hands.setColorAt(i * 2 + k, colour.set(skin));
+    }
+    return { pos, yaw: Math.atan2(-out.x, -out.z), scale, phase: hash(i + 0.5) * 6.28, pan };
+  });
+
+  const qY = new THREE.Quaternion();
+  const qT = new THREE.Quaternion();
+  const qBody = new THREE.Quaternion();
+  const qHead = new THREE.Quaternion();
+  const qNod = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.35);
+  const hairC = new THREE.Vector3();
+  const UP = new THREE.Vector3(0, 1, 0);
+  const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3() };
+  const one = new THREE.Vector3(1, 1, 1);
+  function place(mesh: THREE.InstancedMesh, i: number, at: THREE.Vector3, q: THREE.Quaternion, sc: THREE.Vector3) {
+    m4.compose(at, q, sc);
+    mesh.setMatrixAt(i, m4);
+  }
+  const segScale = new THREE.Vector3();
+  function segment(mesh: THREE.InstancedMesh, i: number, A: THREE.Vector3, B: THREE.Vector3, w = 1) {
+    const d = tmp.e.subVectors(B, A);
+    const len = d.length();
+    qT.setFromUnitVectors(UP, d.multiplyScalar(1 / Math.max(len, 1e-5)));
+    place(mesh, i, A, qT, segScale.set(w, len, w));
+  }
+  const notePos = (pan: PanItem, id: number, out: THREE.Vector3) => out.copy(noteLocal[Math.max(0, Math.min(noteLocal.length - 1, id))]).applyMatrix4(pan.group.matrixWorld);
+  const panUp = (pan: PanItem, out: THREE.Vector3) => out.set(0, 1, 0).applyQuaternion(pan.group.quaternion);
+
+  // Where a stick's tip is: hovering over the last note, then a quick drop onto the next.
+  const tipAt = (pan: PanItem, arm: Arm, now: number, out: THREE.Vector3) => {
+    const dt = now - arm.at;
+    const n = panUp(pan, tmp.d);
+    const from = notePos(pan, arm.prev, tmp.a);
+    const to = notePos(pan, arm.note, tmp.b);
+    let lift: number;
+    let k: number;
+    if (dt < -LEAD) {
+      lift = 0.13;
+      k = smooth(-0.5, -LEAD, dt);
+    } else if (dt < 0) {
+      const u = (dt + LEAD) / LEAD;
+      lift = 0.13 * (1 - u * u);
+      k = 1;
+    } else {
+      const u = Math.min(dt / 0.2, 1);
+      lift = 0.13 * (1 - (1 - u) * (1 - u));
+      k = 1;
+    }
+    return out.copy(from).lerp(to, k).addScaledVector(n, lift + 0.012);
+  };
+
+  const shoulder = new THREE.Vector3();
+  const hand = new THREE.Vector3();
+  const elbow = new THREE.Vector3();
+  const tipV = new THREE.Vector3();
+  const fwd = new THREE.Vector3();
+  const right = new THREE.Vector3();
+  const pole = new THREE.Vector3();
+  function pose(now: number) {
+    people.forEach((pl, i) => {
+      const live = pl.pan.live;
+      // Sway with the music: a small bob on the beat, a lean into the pan.
+      const beat = Math.sin(now * 6.28 * 1.15 + pl.phase);
+      const bob = 0.012 * live * beat;
+      const lean = 0.16 + 0.05 * live * Math.sin(now * 3.6 + pl.phase);
+      const sw = 0.05 * live * Math.sin(now * 2.2 + pl.phase);
+      qY.setFromAxisAngle(UP, pl.yaw + sw);
+      fwd.set(0, 0, 1).applyQuaternion(qY);
+      right.set(1, 0, 0).applyQuaternion(qY);
+      const S = pl.scale;
+      // legs and shoes
+      for (const k of [0, 1]) {
+        const side = k ? 1 : -1;
+        const hip = tmp.a.copy(pl.pos).addScaledVector(right, side * 0.095 * S).setY(0.88 * S + bob);
+        const ankle = tmp.b.copy(pl.pos).addScaledVector(right, side * 0.12 * S).addScaledVector(fwd, 0.02).setY(0.06);
+        segment(legs, i * 2 + k, hip, ankle, S);
+        place(shoes, i * 2 + k, tmp.c.copy(ankle).addScaledVector(fwd, 0.05).setY(0.035), qY, tmp.d.set(S, S, S));
+      }
+      // torso, leaning toward the pan
+      const hips = tmp.c.copy(pl.pos).setY(0.84 * S + bob);
+      qBody.setFromAxisAngle(right, lean).multiply(qY);
+      place(torsos, i, hips, qBody, tmp.d.set(S, S, S));
+      const neck = tmp.a.set(0, 0.73 * S, 0).applyQuaternion(qBody).add(hips);
+      qHead.copy(qBody).multiply(qNod);
+      const headC = tmp.b.set(0, 0.1 * S, 0.02 * S).applyQuaternion(qHead).add(neck);
+      place(heads, i, headC, qHead, tmp.d.set(0.82 * S, 1.02 * S, 0.94 * S));
+      hairC.copy(headC).addScaledVector(tmp.e.set(0, 0.012, -0.012).applyQuaternion(qHead), S);
+      place(hair, i, hairC, qHead, tmp.d.set(0.85 * S, 0.98 * S, 0.97 * S));
+      // arms: tip → hand along the stick → elbow by two-bone IK
+      for (const k of [0, 1]) {
+        const side = k ? 1 : -1;
+        shoulder.set(side * 0.2 * S, 0.55 * S, 0).applyQuaternion(qBody).add(hips);
+        const arm = pl.pan.arms[k];
+        if (live > 0.02 || arm.at > now - 2) tipAt(pl.pan, arm, now, tipV);
+        else tipV.copy(notePos(pl.pan, k ? 27 : 26, tmp.e)).addScaledVector(panUp(pl.pan, tmp.d), 0.16);
+        const B = tmp.a.copy(shoulder).addScaledVector(UP, -0.42 * S).addScaledVector(fwd, 0.2 * S);
+        hand.subVectors(B, tipV).normalize().multiplyScalar(L_STICK).add(tipV);
+        const reach = (L_UP + L_FORE) * S;
+        const dv = tmp.b.subVectors(hand, shoulder);
+        let d = dv.length();
+        if (d > reach * 0.995) {
+          hand.copy(shoulder).addScaledVector(dv.normalize(), reach * 0.995);
+          d = reach * 0.995;
+        } else dv.normalize();
+        const a1 = L_UP * S;
+        const a2 = L_FORE * S;
+        const along = (a1 * a1 - a2 * a2 + d * d) / (2 * d);
+        const h = Math.sqrt(Math.max(a1 * a1 - along * along, 0));
+        pole.copy(right).multiplyScalar(side * 0.7).addScaledVector(UP, -0.7).addScaledVector(fwd, -0.2);
+        pole.addScaledVector(dv, -pole.dot(dv)).normalize();
+        elbow.copy(shoulder).addScaledVector(dv, along).addScaledVector(pole, h);
+        segment(uppers, i * 2 + k, shoulder, elbow, S);
+        segment(fores, i * 2 + k, elbow, hand, S);
+        place(hands, i * 2 + k, hand, qY, tmp.d.set(S, S, S));
+        segment(sticks, i * 2 + k, hand, tipV);
+        place(tips, i * 2 + k, tipV, qY, one);
+      }
+    });
+    [torsos, heads, hair, legs, shoes, uppers, fores, hands, sticks, tips].forEach((m) => (m.instanceMatrix.needsUpdate = true));
+  }
 
   // ---- the floor: wet concrete with the pans mirrored in it, and the gold circle
   const mirror = new Mirror(quality.reflScale, 0);
@@ -379,19 +580,26 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
   let nextAt = 0;
   let nextChord = 0;
   let active = 1;
-  const hash = (n: number) => {
-    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-    return x - Math.floor(x);
-  };
-  function strike(pan: PanItem, now: number, seed: number) {
+  const PENTA = [0, 2, 4, 7, 9];
+  const cues: Array<{ at: number; midi: number; vel: number }> = [];
+  function strike(pan: PanItem, at: number, seed: number) {
     const ring = hash(seed) < 0.55 ? 0 : hash(seed + 3) < 0.7 ? 1 : 2;
     const notes = scale[ring];
-    pan.hits[notes[Math.floor(hash(seed + 7) * notes.length) % notes.length]] = now;
+    const id = notes[Math.floor(hash(seed + 7) * notes.length) % notes.length];
+    pan.hits[id] = at;
+    const arm = pan.arms[pan.nextArm];
+    pan.nextArm ^= 1;
+    arm.prev = arm.note;
+    arm.note = id;
+    arm.at = at;
+    const k = ring === 0 ? id : ring === 1 ? id - 12 : id - 24;
+    cues.push({ at, midi: 55 + 12 * ring + PENTA[k % 5] + 12 * Math.floor(k / 5), vel: 0.5 + 0.4 * hash(seed + 11) });
   }
   function play(now: number, p: number) {
     active = 1 + Math.floor(smooth(-0.44, 0.2, p) * 11.999);
-    if (now < nextAt - 1 || now - nextAt > 1) nextAt = now;
-    while (now >= nextAt) {
+    const ahead = now + LEAD;
+    if (ahead < nextAt - 1 || ahead - nextAt > 1) nextAt = ahead;
+    while (ahead >= nextAt) {
       const live = order.slice(0, active).sort((a, b) => a - b);
       const pan = pans[live[tick % live.length]];
       strike(pan, nextAt, tick);
@@ -400,18 +608,11 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
       nextAt += active > 6 ? 0.16 : 0.22;
     }
     if (p > 0.24 && now >= nextChord) {
-      pans.forEach((pan, i) => strike(pan, now + i * 0.012, tick * 13 + i));
+      pans.forEach((pan, i) => strike(pan, ahead + i * 0.012, tick * 13 + i));
       nextChord = now + (p > 0.42 ? 0.9 : 1.5);
     }
   }
 
-  const SHOTS: Shot[] = [
-    { p: -0.62, cam: [0.17, 1.31, 2.96], look: [0, 0.86, 2.3], fov: 30, focus: 0.8, aperture: 0.85, shift: 0.17, tall: 0.12 },
-    { p: -0.32, cam: [0.66, 1.5, 3.72], look: [0, 0.84, 2.05], fov: 32, focus: 1.65, aperture: 0.62, shift: 0.3, tall: 0.14 },
-    { p: -0.02, cam: [1.8, 2.05, 5.3], look: [0, 0.8, 0.9], fov: 34, focus: 3.6, aperture: 0.42, shift: 0.34, tall: 0.14 },
-    { p: 0.28, cam: [2.3, 4.7, 4.9], look: [0, 0.4, 0], fov: 36, focus: 6.8, aperture: 0.2, shift: 0.3, tall: 0.1 },
-    { p: 0.62, cam: [0.02, 10.4, 0.36], look: [0, 0, 0], fov: 38, focus: 10.3, aperture: 0.06, shift: 0, tall: 0 },
-  ];
 
   let pulse = 0;
   return {
@@ -419,15 +620,24 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
     scene,
     camera,
     update(p, time, dt, aspect) {
-      const s = sampleShots(SHOTS, p);
+      const s = sampleShots(PANYARD_SHOTS, p);
       frameCamera(camera, s, aspect);
       play(time, p);
+      // Sound: each strike is announced as it lands; stale ones (after a jump) are dropped.
+      for (let i = cues.length - 1; i >= 0; i--) {
+        const cu = cues[i];
+        if (cu.at <= time) {
+          if (time - cu.at < 0.25) window.dispatchEvent(new CustomEvent('ib:cue', { detail: { name: 'pan', midi: cu.midi, vel: cu.vel } }));
+          cues.splice(i, 1);
+        } else if (cu.at > time + 2) cues.splice(i, 1);
+      }
       pans.forEach((pan, i) => {
         const want = order.indexOf(i) < active ? 1 : 0;
         pan.live += (want - pan.live) * Math.min(1, dt * 3);
         pan.uniforms.uLive.value = pan.live;
         pan.uniforms.uNow.value = time;
       });
+      pose(time);
       const arc = smooth(-0.3, 0.3, p);
       floorU.uArc.value = arc;
       pulse = arc >= 0.999 ? Math.min(1, pulse + dt * 1.5) : Math.max(0, pulse - dt * 2);

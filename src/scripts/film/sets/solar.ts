@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { NOISE, SKY, SKY_UNIFORMS } from '../glsl';
-import { BUMP, frameCamera, sampleShots, skyDome, skyUniforms, smooth, toScreen, type FilmSet, type SetQuality, type Shot } from './kit';
+import { BUMP, frameCamera, frondGeometry, leafy, sampleShots, skyDome, skyUniforms, smooth, toScreen, type FilmSet, type SetQuality, type Shot } from './kit';
 
 // Pillar 2, Energy and mining: a solar flower on a palm islet at tropical noon. Nine
 // chrome petals unfold, turn to the sun and pour its light into a gold jewel that burns white.
@@ -109,62 +109,6 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 
-
-// ---- palms: a tapered, ringed trunk and drooping fronds cut into leaflets (in their shadows too)
-const LEAF = /* glsl */ `
-varying vec2 vLeaf;
-void leafCut() {
-  float u = vLeaf.x;
-  float v = abs(vLeaf.y - 0.5) * 2.0;
-  float env = pow(sin(clamp(u, 0.0, 1.0) * 3.14159), 0.55) * (1.0 - u * 0.25);
-  float strip = fract(u * 34.0 - v * 2.6);
-  bool rib = v < 0.035;
-  if (!rib && (v > env || strip > 0.62)) discard;
-}`;
-
-function frondGeometry() {
-  const L = 3.3;
-  const W = 1.15;
-  const NU = 16;
-  const NV = 6;
-  const pos: number[] = [];
-  const uv: number[] = [];
-  const idx: number[] = [];
-  for (let i = 0; i <= NU; i++) {
-    const u = i / NU;
-    for (let j = 0; j <= NV; j++) {
-      const v = j / NV;
-      const z = (v - 0.5) * W;
-      const x = u * L;
-      const y = 0.75 * u * L * 0.35 - 1.55 * u * u - Math.abs(z) * 0.45 * u;
-      pos.push(x, y, z);
-      uv.push(u, v);
-    }
-  }
-  for (let i = 0; i < NU; i++)
-    for (let j = 0; j < NV; j++) {
-      const a = i * (NV + 1) + j;
-      const b = a + NV + 1;
-      idx.push(a, a + 1, b, b, a + 1, b + 1);
-    }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
-
-function leafy<T extends THREE.Material>(m: T) {
-  m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vLeaf;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLeaf = uv;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${LEAF}`).replace('void main() {', 'void main() {\n  leafCut();');
-  };
-  m.customProgramCacheKey = () => 'ib-leaf-' + m.type;
-  return m;
-}
 
 interface Palm {
   group: THREE.Group;
@@ -369,7 +313,8 @@ export function createSolar(renderer: THREE.WebGLRenderer, quality: SetQuality):
   head.add(hub);
 
   const heatU = { uHeat: { value: 0 } };
-  const petalMat = new THREE.MeshPhysicalMaterial({ color: 0xf5f5f7, metalness: 1, roughness: 0.035, side: THREE.DoubleSide, envMapIntensity: 1.25 });
+  // Chrome backs; the faces that turn to the sun are solar cells under glass, in a chrome frame.
+  const petalMat = new THREE.MeshPhysicalMaterial({ color: 0xf5f5f7, metalness: 1, roughness: 0.035, side: THREE.DoubleSide, envMapIntensity: 1.25, clearcoat: 0.45, clearcoatRoughness: 0.04 });
   petalMat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, heatU);
     sh.vertexShader = sh.vertexShader
@@ -377,6 +322,23 @@ export function createSolar(renderer: THREE.WebGLRenderer, quality: SetQuality):
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = uv;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec2 vP;\nuniform float uHeat;\n${BUMP}`)
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec2 cg = vec2(vP.x * 10.0, vP.y * 4.0);
+        vec2 cf = fract(cg);
+        float seam = max(smoothstep(0.9, 0.97, abs(cf.x * 2.0 - 1.0)), smoothstep(0.88, 0.96, abs(cf.y * 2.0 - 1.0)));
+        float fingers = smoothstep(0.82, 1.0, abs(sin(cf.y * 3.14159 * 7.0))) * 0.3;
+        float bus = 1.0 - smoothstep(0.012, 0.026, abs(cf.x - 0.5));
+        float cv = fract(sin(dot(floor(cg), vec2(12.9898, 78.233))) * 43758.5453);
+        vec3 cell = mix(vec3(0.015, 0.04, 0.14), vec3(0.035, 0.08, 0.22), cv);
+        float sil = max(seam, max(fingers, bus * 0.85));
+        float frame = clamp(smoothstep(0.82, 0.93, abs(vP.y * 2.0 - 1.0)) + smoothstep(0.93, 0.985, vP.x) + 1.0 - smoothstep(0.03, 0.07, vP.x), 0.0, 1.0);
+        float pvK = (gl_FrontFacing ? 1.0 : 0.0) * (1.0 - frame);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(cell, vec3(0.8, 0.82, 0.86), sil), pvK);`,
+      )
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, sil * 0.9, pvK);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, mix(0.32, 0.18, sil), pvK);')
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
@@ -502,8 +464,10 @@ export function createSolar(renderer: THREE.WebGLRenderer, quality: SetQuality):
   const coreWorld = new THREE.Vector3();
 
   const SHOTS: Shot[] = [
-    { p: -0.62, cam: [3, 105, 14], look: [0, 0, 0], fov: 40, focus: 105, aperture: 0, shift: 0, tall: 0 },
-    { p: -0.32, cam: [9, 12, 17], look: [0, 2.6, 0], fov: 34, focus: 20, aperture: 0.08, shift: 0.3, tall: -0.22 },
+    // From straight above, the islet is the same size the ring of pans was: a match on the circle.
+    { p: -0.62, cam: [2.4, 99, 11.5], look: [0, 0, 0], fov: 38, focus: 100, aperture: 0, shift: 0, tall: 0 },
+    { p: -0.42, cam: [2.7, 92, 12.6], look: [0, 0, 0], fov: 38, focus: 93, aperture: 0, shift: 0, tall: 0 },
+    { p: -0.22, cam: [9, 12, 17], look: [0, 2.6, 0], fov: 34, focus: 20, aperture: 0.08, shift: 0.3, tall: -0.22 },
     { p: -0.02, cam: [3.3, 1.15, 7.7], look: [0, 3.7, 0], fov: 38, focus: 8.4, aperture: 0.16, shift: 0.3, tall: -0.3 },
     { p: 0.27, cam: [1.9, 2.4, 5.8], look: [0.25, 4.2, 0.75], fov: 32, focus: 5.3, aperture: 0.3, shift: 0.24, tall: -0.2 },
     { p: 0.62, cam: [0.62, 3.85, 1.95], look: [0.27, 4.28, 0.78], fov: 26, focus: 1.25, aperture: 0.5, shift: 0, tall: 0 },

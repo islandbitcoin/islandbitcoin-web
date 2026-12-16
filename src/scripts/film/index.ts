@@ -1,16 +1,17 @@
 import * as THREE from 'three';
 import { SKY_VERT, skyFragment } from './glsl';
 import { KEYS, PRE_DAWN, mixSampled, sample, sampleKey, type Sampled } from './timeline';
-import { createIsland } from './island';
+import { PAN_K, PAN_RIM, PAN_RISE, createIsland } from './island';
+import { createFlashLogo, createOneLove } from './logos';
 import { createOcean } from './ocean';
 import { createBeacons, createLightning, createRain, createSats } from './effects';
 import { createStack } from './stack';
 import { Post, type PostParams } from './post';
-import { createPanyard } from './sets/panyard';
+import { HERO_PAN, PANYARD_SHOTS, createPanyard } from './sets/panyard';
 import { createSolar } from './sets/solar';
 import { createUndersea } from './sets/undersea';
 import { createCascade } from './sets/cascade';
-import type { FilmSet, SetLook, SetQuality } from './sets/kit';
+import { sampleShots, type FilmSet, type SetLook, type SetQuality } from './sets/kit';
 
 // The four pillars are their own worlds. Each builder makes one set; the film renders it in
 // place of the island while its pillar is on screen and opens one world into the next.
@@ -95,6 +96,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 7000);
+  const camUp = new THREE.Vector3(0, 1, 0);
 
   // ---- sky uniforms shared by every surface that shows or reflects the sky
   const sky: Record<string, THREE.IUniform> = {
@@ -142,12 +144,25 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
   scene.add(rain.mesh);
   const lightning = createLightning();
   scene.add(lightning.group);
+  const flashLogo = createFlashLogo();
+  const oneLove = createOneLove();
+  scene.add(flashLogo.group, oneLove.group);
   const beacons = createBeacons();
   scene.add(beacons.group);
   const stack = createStack(quality.transmission);
   scene.add(stack.group);
 
   const sun = new THREE.DirectionalLight(0xffffff, 1);
+  // The cliffs, jungle and villages throw real shadows; low tier goes without.
+  if (quality.tier !== 'low') {
+    sun.castShadow = true;
+    const S = 17;
+    Object.assign(sun.shadow.camera, { left: -S, right: S, top: S, bottom: -S, near: 40, far: 125 });
+    sun.shadow.mapSize.set(quality.tier === 'high' ? 2048 : 1024, quality.tier === 'high' ? 2048 : 1024);
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.03;
+    sun.shadow.camera.updateProjectionMatrix();
+  }
   scene.add(sun, sun.target);
 
   // ---- live environment: the sky captured into a cube, prefiltered for the gold and glass
@@ -213,7 +228,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     }
     camera.fov = fov / DEG;
     camera.position.set(s.cam[0], s.cam[1], s.cam[2]);
-    camera.up.set(0, 1, 0);
+    camera.up.copy(camUp);
     camera.lookAt(s.look[0], s.look[1], s.look[2]);
     camera.updateProjectionMatrix();
     const wide = THREE.MathUtils.smoothstep(aspect, 1.05, 1.45);
@@ -320,7 +335,9 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     ocean.uniforms.uSunUp.value = sunUp;
     (island.lagoonAdd.uniforms.uShallow.value as THREE.Color).setRGB(...s.shallow);
 
-    island.update({ islandGlow: s.islandGlow, lagoonGlow: s.lagoonGlow, caustics: s.caustics * sunUp, coin: s.coin, time, electric: s.electric, sunUp });
+    const morph = morphAt(c);
+    island.update({ islandGlow: s.islandGlow, lagoonGlow: s.lagoonGlow, caustics: s.caustics * sunUp, coin: s.coin, time, electric: s.electric, sunUp, morph: morph ?? undefined });
+    ocean.uniforms.uPanHole.value = morph ? morph.pan : 0;
 
     // Sun by day, moon by night; the lightning brings its own light.
     const sv = THREE.MathUtils.smoothstep(s.sunEl, -3, 4);
@@ -339,6 +356,8 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     rain.update(time, s.rain, lightning.flash);
     beacons.update(time, s.beacons);
     stack.update(time, s.stack, s.explode);
+    flashLogo.update(c, time, camera, lightning.flash);
+    oneLove.update(c, time, camera);
   }
 
   function updateEnv(now: number, force = false) {
@@ -377,6 +396,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
       s = mixSampled(preDawn, s, e);
     }
     if (debugOverride) s = { ...s, ...(window as unknown as { __filmOverride?: Partial<Sampled> }).__filmOverride };
+    s = panMatch(s);
     curtain = Math.min(1, curtain + dt / 1.4);
 
     frame(s);
@@ -425,7 +445,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
       }
       mixHand.set(hand[0], hand[1]);
       mixColor.setRGB(...handColor);
-      post.mix(L.m, mixHand, 1, mixColor);
+      post.mix(L.m, mixHand, 1, mixColor, 1);
       post.finish(blendParams(pa, pb, L.m));
       const main = L.m < 0.5 ? L.a : L.b;
       if (main !== ISLAND) info = { clock: -1, name: sets[main]!.name };
@@ -450,6 +470,62 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
 
   const mixHand = new THREE.Vector2(0.5, 0.5);
   const mixColor = new THREE.Color();
+
+  // ---- Atoll to Community: the island lifts out of the sea and becomes the panyard's first pan.
+  // Its camera ends on the hero pan's opening shot, scaled by PAN_K, so the two frames line up.
+  const heroInv = HERO_PAN.quat.clone().invert();
+  const panUp = new THREE.Vector3(0, 1, 0).applyQuaternion(heroInv);
+  const matchV = new THREE.Vector3();
+  const toIsland = (v: [number, number, number]): [number, number, number] => {
+    matchV.set(v[0], v[1], v[2]).sub(HERO_PAN.pos).applyQuaternion(heroInv).multiplyScalar(PAN_K);
+    return [matchV.x, matchV.y + PAN_RIM + PAN_RISE, matchV.z];
+  };
+  const sm = THREE.MathUtils.smoothstep;
+  const nightKey = sampleKey(KEYS[7]);
+  const finaleKey = sampleKey(KEYS[11]);
+  function morphAt(v: number) {
+    if (v < 6 || v > 6.75) return null;
+    return { rise: sm(v, 6.1, 6.4), sink: sm(v, 6.03, 6.2), drain: sm(v, 6.06, 6.3), pan: sm(v, 6.08, 6.36), notes: sm(v, 6.3, 6.42), cam: sm(v, 6.02, 6.415) };
+  }
+  function panMatch(s: Sampled): Sampled {
+    camUp.set(0, 1, 0);
+    // Foundation to the finale: the island comes up from where the last bowl of gold was, then pulls back.
+    if (c > 10.3 && c < 11) {
+      const f = 0.62 + 0.38 * sm(c, 10.4, 11);
+      const lk = finaleKey.look;
+      const cm = finaleKey.cam;
+      return {
+        ...s,
+        cam: [lk[0] + (cm[0] - lk[0]) * f, lk[1] + (cm[1] - lk[1]) * f, lk[2] + (cm[2] - lk[2]) * f],
+        look: [lk[0], lk[1], lk[2]],
+        fov: finaleKey.fov,
+        shift: finaleKey.shift,
+        tall: finaleKey.tall,
+      };
+    }
+    const mo = morphAt(c);
+    if (!mo) return s;
+    // Night falls early here: the steel should come up dark, like the yard it is about to join.
+    s = mixSampled(s, nightKey, sm(c, 6.1, 6.4) * 0.85);
+    const shot = sampleShots(PANYARD_SHOTS, c - 7);
+    const mc = toIsland(shot.cam);
+    const ml = toIsland(shot.look);
+    const w = mo.cam;
+    const L = THREE.MathUtils.lerp;
+    const fade = 1 - sm(c, 6.02, 6.15);
+    camUp.lerp(panUp, w).normalize();
+    return {
+      ...s,
+      cam: [L(s.cam[0], mc[0], w), L(s.cam[1], mc[1], w), L(s.cam[2], mc[2], w)],
+      look: [L(s.look[0], ml[0], w), L(s.look[1], ml[1], w), L(s.look[2], ml[2], w)],
+      fov: L(s.fov, shot.fov, w),
+      shift: L(s.shift, shot.shift ?? 0, w),
+      tall: L(s.tall, shot.tall ?? 0, w),
+      stack: s.stack * fade,
+      sats: s.sats * fade,
+      beacons: s.beacons.map((b) => b * fade) as Sampled['beacons'],
+    };
+  }
 
   function layersAt(v: number): { a: number; b: number; m: number } {
     const ready = (i: number) => i < 0 || !!sets[i] || v > 5.6;

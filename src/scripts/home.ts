@@ -1,5 +1,6 @@
 import { ANCHORS } from './film/timeline';
 import { initChrome } from './chrome';
+import { initNav } from './nav';
 import type { Film, FrameInfo } from './film/index';
 
 const html = document.documentElement;
@@ -270,5 +271,7 @@ if (shot !== null) {
   heroReady = true;
 }
 update();
+// Swipe, keys, the rail and the scene control. Stills for review (?shot=) leave it out.
+if (shot === null) initNav({ anchors: () => anchors, cAt: cFromScroll });
 // Let the page paint first, then bring in the film.
 requestAnimationFrame(() => setTimeout(loadFilm, 30));
