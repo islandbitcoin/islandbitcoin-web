@@ -1,107 +1,55 @@
-# Architecture Guide
-
-## Project Structure
-
-The project follows the standard **Next.js App Router** structure:
-
-```
-islandbitcoin-web/
-├── app/
-│   ├── layout.tsx          # Root layout (HTML/Body, fonts, metadata)
-│   ├── page.tsx            # Homepage
-│   ├── globals.css         # Global styles and Tailwind directives
-│   ├── investors/
-│   │   └── page.tsx        # Investor Relations page
-│   ├── privacy/
-│   │   └── page.tsx        # Privacy Policy
-│   ├── terms/
-│   │   └── page.tsx        # Terms of Service
-│   ├── opengraph-image.tsx # Dynamic OG image generation
-│   ├── twitter-image.tsx   # Dynamic Twitter card image
-│   ├── icon.tsx            # Dynamic favicon
-│   ├── apple-icon.tsx      # Dynamic Apple touch icon
-│   ├── robots.ts           # robots.txt generation
-│   └── sitemap.ts          # sitemap.xml generation
-├── components/
-│   ├── home/
-│   │   └── PillarCard.tsx  # Reusable pillar card component
-│   ├── investors/
-│   │   ├── InvestorHero.tsx      # Hero with stock ticker
-│   │   ├── MissionStrategy.tsx   # Mission + subsidiaries
-│   │   ├── FinancialReports.tsx  # Q4 documents grid
-│   │   └── NewsEvents.tsx        # News/events section
-│   ├── layout/
-│   │   ├── Header.tsx      # Navigation header
-│   │   ├── Footer.tsx      # Site footer
-│   │   └── MobileMenu.tsx  # Mobile navigation
-│   └── ui/
-│       ├── icons.tsx       # Icon components
-│       └── Reveal.tsx      # No-JS-safe scroll/entrance reveal wrapper (framer-motion)
-├── lib/
-│   ├── content.ts          # Homepage content data (pillars, stats, press)
-│   └── investor-content.ts # Investor page content data
-├── public/                 # Static assets (SVGs, images)
-│   ├── logo-white.svg
-│   └── logo-colored.svg
-├── docs/                   # Project documentation
-└── next.config.ts          # Next.js configuration
-```
+# Architecture
 
 ## Pages
 
-### Homepage (`/`)
-The main landing page with:
-- **Header:** Fixed navigation with blur effect
-- **Hero:** Colored logo and value proposition
-- **Proof strip:** Real numbers (One Love Bitcoin, Flash users) + press mentions
-- **Mission:** "Four pillars of freedom" grid
-- **Products:** Flash Wallet showcase + Atoll (open source)
-- **CTA:** Newsletter link-out to beehiiv (no embedded third-party iframe)
-- **Footer:** Links and copyright
+`src/pages/*.html` are plain HTML. `build.mjs` stitches in the partials from
+`src/partials/` (`<!--#include name -->`), fills `{{css}}`, `{{js}}`, `{{root}}`,
+`{{home}}` and `{{film}}`, and writes:
 
-### Investor Relations (`/investors`)
-Corporate investor information page:
-- **InvestorHero:** Stock ticker display (PRIVATE COMPANY)
-- **MissionStrategy:** Mission statement and subsidiary list (Taddesse Inc. structure)
-- **FinancialReports:** Q4 2025 financial documents grid
-- **NewsEvents:** Company news and events
+| Source | Served at |
+| --- | --- |
+| `index.html` | `/` |
+| `investors.html` | `/investors/` |
+| `privacy.html` | `/privacy/` |
+| `terms.html` | `/terms/` |
+| `404.html` | `/404.html` |
 
-### Legal Pages
-- **Privacy Policy (`/privacy`):** Standard privacy policy for Taddesse Inc.
-- **Terms of Service (`/terms`):** Standard terms of service
+Asset paths are relative, so the build works from any folder. `public/` is copied as is.
 
-## Dynamic Image Generation
+## Scripts
 
-The site uses Next.js `ImageResponse` for dynamic social sharing images:
-- `opengraph-image.tsx` - 1200×630 OG images
-- `twitter-image.tsx` - 1200×628 Twitter cards
-- `icon.tsx` - 32×32 favicon
-- `apple-icon.tsx` - 180×180 Apple touch icon
+- `src/scripts/chrome.ts`: the menu, the footer year, external links.
+- `src/scripts/page.ts`: entry for the inner pages.
+- `src/scripts/home.ts`: entry for the home page. It splits headlines into words for the
+  reveals, maps the scroll position to a point in the day, drives chapter and beat states,
+  the header clock and the Atoll labels, and loads the film after first paint.
+- `src/styles/site.css`: one stylesheet for every page.
 
-Brand colors used: Purple (#7f42a1), Cream (#faf3db), Orange (#ffb511)
+## The film (`src/scripts/film/`)
 
-## Animations
+One continuous real-time scene, built with three.js and loaded as its own chunk.
 
-**Framer Motion** powers all animations via `components/ui/Reveal.tsx`:
-- `whileInView`: Fade-in on scroll (via Reveal)
-- Entrance fades on mount for hero elements (via Reveal, `onScroll={false}`)
-- **Rule:** never render `opacity: 0` initial states in SSR HTML. All
-  motion elements must be wrapped in `Reveal`, which renders fully
-  visible markup until hydration, so no-JS visitors and crawlers always
-  see content. The old `fadeInUp`/`staggerContainer` variant pattern was
-  removed for this reason.
+- `timeline.ts`: twelve keyframes from dawn to midnight (sun, sky, sea, camera, effects).
+  `ANCHORS` ties each keyframe to a scroll position inside a chapter. The camera follows a
+  Catmull-Rom spline through the keyframes.
+- `glsl.ts`: shared shader code. An analytic sky (gradient, sun and moon, clouds, stars)
+  used by the dome, the reflections and the environment capture, plus AgX tone mapping.
+- `island.ts`: the gold atoll, the lagoon, its floor and the bitcoin coin. The lagoon is two
+  passes (a tint, then the surface) and the coin shows only when seen from above.
+- `ocean.ts`: Gerstner waves on a polar grid, a planar mirror reflection, reef colour,
+  foam, the lightning shock ring and night sparks.
+- `effects.ts`: lightning, rain, the ring of sats and the four beacons.
+- `stack.ts`: the four glass layers of the Atoll chapter.
+- `post.ts`: HDR bloom, light shafts, chromatic aberration, a lens streak, AgX, grain and
+  the letterbox.
+- `index.ts`: renderer, quality tiers (`?q=high|medium|low`), adaptive resolution, the
+  environment capture, the render loop and the debug hooks used for stills.
 
-## Styling
+Quality starts from the device (memory, cores, screen) and steps down while frames run
+slow. Without WebGL 2, with `prefers-reduced-motion`, or with data saver on, the home page
+shows stills from the film (`public/stills/`), one per chapter, loaded only when shown.
 
-- **Tailwind CSS** is the sole styling engine
-- **Dark Mode:** Permanent dark theme (black background)
-- **Glassmorphism:** `bg-white/[0.03]` and `backdrop-blur` effects
-- **Grid Pattern:** Subtle grid overlay on all pages
+## Proxy
 
-## Corporate Structure
-
-The website represents **Taddesse Incorporated** and its subsidiaries:
-- Island Bitcoin LLC
-- Island Bitcoin Jamaica Ltd
-- Brave Island Mining
-- Island Bitcoin Foundation
+`functions/[[path]].js` is a Cloudflare Pages Function that forwards the Lightning address
+and API paths to the lightning server. See DEPLOYMENT.md.

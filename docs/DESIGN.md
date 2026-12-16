@@ -1,41 +1,39 @@
-# Design System
+# Design
 
-## Theme Philosophy
+## Idea
 
-**"Bitcoin in Paradise"** meets **"Institutional Finance"**.
+One day on the island. The opening frame recreates the logo in light: a gold sun rising
+out of the sea behind a gold atoll. Each chapter of the page is a later hour, and the day
+ends at midnight with four beams over the island.
 
-The design is heavily inspired by **Block.xyz**:
-- **Minimalist:** High contrast, lots of whitespace.
-- **Premium:** Subtle gradients, fine borders, glass textures.
-- **Confident:** Large typography, direct messaging.
+## Colour
 
-## Color Palette
+| Token | Value | Use |
+| --- | --- | --- |
+| Gold | `#ffb511` | the sun, buttons, labels |
+| Sea | `#66b6e0` | water in the mark |
+| Purple | `#7f42a1` | the island in the mark, dawn sky |
+| Cream | `#faf3db` | text |
+| Ink | `#07061a` | page background |
 
-| Color | Hex | Usage |
-|-------|-----|-------|
-| **Black** | `#000000` | Main Background |
-| **White** | `#FFFFFF` | Primary Text |
-| **Slate-500** | `#64748B` | Secondary Text |
-| **Orange Gradient** | `from-orange-500 to-amber-500` | Buttons, Accents (Bitcoin) |
-| **Card Bg** | `rgba(255,255,255, 0.03)` | Cards / Panels |
-| **Card Border** | `rgba(255,255,255, 0.1)` | Subtle dividers |
+The four pillars have their own beam colours: Community `#ffb511`, Energy and mining
+`#ff6f2c`, Infrastructure `#45bfff`, Foundation `#b27cff`.
 
-## Typography
+## Type
 
-- **Font:** `Geist Sans` (Next.js default) - Clean, modern, highly legible.
-- **Headings:** Bold, tight tracking.
-- **Body:** Regular weight, relaxed line height for readability.
+Inter (variable, 300 to 800). Display lines are 600 to 700 weight with tight tracking.
+Labels are small caps with wide tracking in gold.
 
-## Components
+## Motion
 
-### Buttons
-- **Primary:** Gradient background, black text (high visibility).
-- **Secondary:** Transparent background, white border (subtle).
+- Scroll drives the film at the visitor's own pace.
+- Headlines rise in word by word; other copy fades up after them.
+- Lightning flashes at most twice per strike, with strikes at least 2.6 seconds apart.
+- `prefers-reduced-motion` gets stills and no camera movement.
 
-### Cards
-- Used for Pillars and Products.
-- **Hover State:** `border-orange-500/30` glow effect + slight lift.
-- **Icons:** Minimal SVG outlines (Lucide style).
+## Copy rules
 
-## Assets
-- **Logos:** Stored in `/public`. Use `logo-colored.svg` on dark backgrounds.
+- No em dashes anywhere, including comments and alt text.
+- Headings read as labels.
+- Plain declarative sentences; every fact comes from the live site.
+- Brand words: Bitcoin, Lightning, eCash. The legal pages keep their own wording.

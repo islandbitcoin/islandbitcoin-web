@@ -1,44 +1,40 @@
 # Island Bitcoin Web
 
-The official website for **Island Bitcoin**, built to showcase the circular Bitcoin economy in the Caribbean.
+The website for **Island Bitcoin**: the circular Bitcoin economy in the Caribbean.
 
-**Live Site:** [https://islandbitcoin.com](https://islandbitcoin.com)
+**Live site:** [https://islandbitcoin.com](https://islandbitcoin.com)
 
-## ⚡ Tech Stack
+The home page is one day on the island, from dawn to midnight, rendered in real time with
+three.js as you scroll. Each chapter of the page is a time of day: the mission at morning,
+Flash in a storm, One Love Bitcoin at sunset, Atoll at blue hour, the four pillars as four
+beams of light at night. Visitors who prefer reduced motion, and devices without WebGL 2,
+get stills from the same film.
 
-- **Framework:** [Next.js 16](https://nextjs.org/) (App Router)
-- **Styling:** [Tailwind CSS](https://tailwindcss.com/)
-- **Animations:** [Framer Motion](https://www.framer.com/motion/)
-- **Language:** TypeScript
+## Stack
 
-## 🚀 Quick Start
+- Static HTML pages with shared partials, built by a small script (`build.mjs`)
+- TypeScript and CSS bundled by [esbuild](https://esbuild.github.io/)
+- [three.js](https://threejs.org/) for the film, loaded after the page has painted
+- [Inter](https://rsms.me/inter/) (SIL Open Font License, `public/fonts/OFL.txt`)
 
-```bash
-# Install dependencies
-npm install
-
-# Run development server
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000) to view it.
-
-## 📚 Documentation
-
-Detailed documentation is available in the [`/docs`](./docs) folder:
-
-- [**Architecture**](./docs/ARCHITECTURE.md) - Project structure and code patterns.
-- [**Deployment**](./docs/DEPLOYMENT.md) - Server setup and Docker configuration.
-- [**Design System**](./docs/DESIGN.md) - Theme, colors, and typography.
-
-## 📦 Build & Deploy
-
-This project is deployed as a Docker container on DigitalOcean behind a Caddy reverse proxy.
+## Develop
 
 ```bash
-# Build locally
-npm run build
-
-# Deploy (see docs/DEPLOYMENT.md for details)
-ssh root@islandbitcoin.com
+npm ci
+npm run dev        # builds into out/, rebuilds on change, serves http://localhost:4173
+npm run build      # production build into out/
+npm run typecheck
 ```
+
+Handy URLs while working on the film:
+
+- `/?shot=5` freezes the film at a point in the day (0 is dawn, 11 is midnight) and scrolls
+  the page to match. Add `&strike=0.12` to freeze a lightning strike, `&q=low` to force a
+  quality tier.
+- `/?film=0` shows the stills version; `/?film=1` forces the film even with reduced motion.
+
+## Documentation
+
+- [Architecture](./docs/ARCHITECTURE.md): how the pages and the film are built
+- [Deployment](./docs/DEPLOYMENT.md): Cloudflare Pages and the droplet
+- [Design](./docs/DESIGN.md): colours, type, motion and copy rules

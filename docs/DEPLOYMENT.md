@@ -48,11 +48,10 @@ graph TD
 
 ## Docker Configuration
 
-The `Dockerfile` is a multi-stage build optimized for Next.js production:
-1.  **Base:** `node:18-alpine`
-2.  **Deps:** Installs dependencies.
-3.  **Builder:** Builds the Next.js app (`npm run build`).
-4.  **Runner:** Lightweight production image executing `server.js`.
+The `Dockerfile` builds the static site with Node 22 and serves `out/` with nginx on
+port 3000, the port Caddy already proxies to. Caddy keeps routing the Lightning address
+paths (`/.well-known/lnurlp/*`, `/.well-known/nostr.json`, `/api/*`) to the lightning
+server, so the container only serves files. The run command above is unchanged.
 
 ## SSL / HTTPS
 
@@ -77,3 +76,18 @@ The site is now built as a **static export** (`output: 'export'`) and deployed v
 
 The old Docker/Caddy path (below) is retained for reference only. The droplet
 container no longer needs rebuilding for site updates.
+
+---
+
+## 2026-12-16: Static rebuild
+
+The Next.js app was replaced by a static build (`build.mjs`, esbuild, three.js). Both
+paths still work:
+
+- **Cloudflare Pages:** unchanged. `npm ci && npm run build`, output directory `out/`.
+  `functions/[[path]].js` is kept as it was. `public/_headers` sets long caching for
+  hashed assets.
+- **Droplet:** rebuild the image with the new `Dockerfile` as described above.
+
+As of 2026-12-16 the domain is answered by the droplet (`via: Caddy`,
+`x-powered-by: Next.js`), so the release step decides which path serves it.
