@@ -127,7 +127,9 @@ export class Post {
         float cs = blurSize(zc);
         vec3 col = texture2D(tColor, vUv).rgb;
         float tot = 1.0;
-        float ang = hash12(vUv * 1371.3) * 6.2831853;
+        // Interleaved gradient noise: an even, structured spread of start angles that the
+        // resolve pass's small filter averages away (white noise left hairy edges on fish).
+        float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
         float radius = 1.0;
         for (int i = 0; i < 72; i++) {
           if (radius >= uMaxBlur) break;
@@ -161,15 +163,19 @@ export class Post {
       /* glsl */ `
       uniform sampler2D tSharp;
       uniform sampler2D tDof;
+      uniform vec2 uDofTexel;
       uniform float uOn;
       varying vec2 vUv;
       void main() {
         vec3 s = texture2D(tSharp, vUv).rgb;
-        vec4 d = texture2D(tDof, vUv);
+        // A five-tap tent over the half-size blur smooths the gather's sampling noise.
+        vec4 d = texture2D(tDof, vUv) * 0.36
+          + (texture2D(tDof, vUv + uDofTexel * vec2(0.9, 0.9)) + texture2D(tDof, vUv + uDofTexel * vec2(-0.9, 0.9))
+          + texture2D(tDof, vUv + uDofTexel * vec2(0.9, -0.9)) + texture2D(tDof, vUv + uDofTexel * vec2(-0.9, -0.9))) * 0.16;
         float k = uOn * smoothstep(0.5, 1.8, d.a);
         gl_FragColor = vec4(mix(s, d.rgb, k), 1.0);
       }`,
-      { tSharp: { value: null }, tDof: { value: null }, uOn: { value: 0 } },
+      { tSharp: { value: null }, tDof: { value: null }, uDofTexel: { value: new THREE.Vector2(1, 1) }, uOn: { value: 0 } },
       geo,
     );
     // One world opens into the next: an iris from a point the two shots share, with a ragged edge.
@@ -437,6 +443,7 @@ export class Post {
     const rp = this.resolvePass;
     rp.u.tSharp.value = this.hdr.texture;
     rp.u.tDof.value = this.dofRT.texture;
+    rp.u.uDofTexel.value.set(1 / this.dofRT.width, 1 / this.dofRT.height);
     rp.u.uOn.value = on ? 1 : 0;
     rp.render(r, this.slots[slot]);
   }

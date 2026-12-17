@@ -9,7 +9,6 @@ import { BUMP, CAUSTIC, bakeEnv, frameCamera, gradientRoom, lerp, sampleShots, s
 
 const BED = -12;
 const PULSES = 5;
-const FISH = 160;
 const WATER = new THREE.Color('#0a5f78');
 const DEEP = new THREE.Color('#021c2e');
 
@@ -581,6 +580,234 @@ const WHALE_VIEWS: Record<string, [[number, number, number], [number, number, nu
   '5': [[-4, 5, -13], [-6, -7.6, 1]],
 };
 
+// ---------------------------------------------------------------- the school
+// Silver jacks milling over the line, one fish drawn many times. Each is a lofted body, deep and
+// narrow with a rounded snout, with a forked tail, two dorsal fins, an anal fin and sickle pectorals;
+// its tail drives a wave down the body in the vertex shader. The skin is counter-shaded (a dark back,
+// mirror-silver flanks, a white belly) with the lateral line, the gill cover and the eye drawn in, and
+// a flank flashes as it turns to the sun. The school is a leaning ring the fish swim round in lanes.
+// Each fish's place, heading and roll is a smooth function of the time and of the whale's pose (which
+// the scroll carries), so no frame depends on the one before and scrubbing either way stays
+// continuous. They give way round the whale, a little ahead of its snout, and close up behind it.
+const FISH = { high: 320, medium: 220, low: 130 } as const;
+const MILL_C = new THREE.Vector3(0.5, -7.9, -6.6);
+const MILL_RX = 3.1;
+const MILL_RZ = 4.6;
+const TUBE_R = 1.15;
+const TUBE_H = 0.85;
+const MILL_W = 0.2;
+const FISH_GAP = 0.5;
+const FISH_DT = 0.3;
+
+/**
+ * One jack, a unit long, nose at +x. aBody: s (0 at the snout, 1 at the tail's tips), across (-1 belly
+ * to 1 back on the body, across the tail, along a fin's root), part (0 body, 1 tail, 2 dorsal and anal,
+ * 3 pectoral), out (0 at a fin's root, 1 at its edge).
+ */
+function fishGeometry(tier: SetQuality['tier']) {
+  const NS = tier === 'low' ? 16 : 24;
+  const NR = tier === 'low' ? 10 : 14;
+  const P: number[] = [];
+  const A: number[] = [];
+  const I: number[] = [];
+  const vert = (x: number, y: number, z: number, s: number, across: number, part: number, out = 0) => {
+    P.push(x, y, z);
+    A.push(s, across, part, out);
+    return P.length / 3 - 1;
+  };
+  const round = (s: number) => Math.sqrt(Math.max(0, 1 - (1 - Math.min(1, s / 0.075)) ** 2));
+  const topH = profile([[0, 0.07], [0.06, 0.088], [0.12, 0.113], [0.2, 0.137], [0.3, 0.15], [0.4, 0.146], [0.5, 0.127], [0.6, 0.092], [0.68, 0.058], [0.74, 0.034], [0.78, 0.025], [0.8, 0.026]]);
+  const botH = profile([[0, 0.05], [0.06, 0.07], [0.12, 0.096], [0.2, 0.12], [0.3, 0.13], [0.4, 0.126], [0.5, 0.108], [0.6, 0.078], [0.68, 0.05], [0.74, 0.03], [0.78, 0.022], [0.8, 0.023]]);
+  const halfW = profile([[0, 0.03], [0.06, 0.04], [0.12, 0.05], [0.2, 0.056], [0.3, 0.056], [0.4, 0.05], [0.5, 0.04], [0.6, 0.028], [0.7, 0.017], [0.78, 0.012], [0.8, 0.012]]);
+  const top = (s: number) => topH(s) * round(s);
+  const bot = (s: number) => botH(s) * round(s);
+
+  // the body, ring by ring from the snout to the root of the tail
+  const tip = vert(0.5, 0, 0, 0, 0, 0);
+  const ring0 = P.length / 3;
+  for (let i = 0; i < NS; i++) {
+    const s = 0.004 + 0.796 * (0.5 - 0.5 * Math.cos((Math.PI * i) / (NS - 1)));
+    for (let j = 0; j < NR; j++) {
+      const th = (j / NR) * Math.PI * 2;
+      const c = Math.cos(th);
+      vert(0.5 - s, (c >= 0 ? top(s) : bot(s)) * c, halfW(s) * round(s) * Math.sin(th), s, c, 0);
+    }
+  }
+  const end = vert(-0.3, 0.001, 0, 0.8, 0, 0);
+  const last = ring0 + (NS - 1) * NR;
+  for (let j = 0; j < NR; j++) {
+    const j1 = (j + 1) % NR;
+    I.push(tip, ring0 + j, ring0 + j1, end, last + j1, last + j);
+  }
+  for (let i = 0; i < NS - 1; i++) {
+    for (let j = 0; j < NR; j++) {
+      const a = ring0 + i * NR + j;
+      const b = ring0 + i * NR + ((j + 1) % NR);
+      I.push(a, a + NR, b, b, a + NR, b + NR);
+    }
+  }
+
+  // the tail: two sickle lobes, deeply forked
+  const NQ = tier === 'low' ? 8 : 12;
+  const NV = 4;
+  const tail0 = P.length / 3;
+  for (let a = 0; a <= NQ; a++) {
+    const q = (a / NQ) * 2 - 1;
+    const aq = Math.abs(q);
+    const sT = 0.872 + 0.128 * Math.pow(aq, 1.2);
+    const yT = Math.sign(q) * 0.19 * Math.pow(aq, 0.72);
+    for (let b = 0; b <= NV; b++) {
+      const v = b / NV;
+      const s = 0.77 + (sT - 0.77) * v;
+      vert(0.5 - s, 0.024 * q * (1 - v) + yT * v + Math.sign(q) * 0.03 * aq * aq * Math.sin(Math.PI * v), 0, s, q, 1, v);
+    }
+  }
+  for (let a = 0; a < NQ; a++) {
+    for (let b = 0; b < NV; b++) {
+      const i0 = tail0 + a * (NV + 1) + b;
+      const i1 = i0 + NV + 1;
+      I.push(i0, i1, i0 + 1, i0 + 1, i1, i1 + 1);
+    }
+  }
+
+  // along the back and belly: a low spiny dorsal, then the soft dorsal and the anal fin, each tall at
+  // the front and raked back
+  const fin = (s0: number, s1: number, h: (u: number) => number, up: number) => {
+    const n = tier === 'low' ? 6 : 10;
+    const f0 = P.length / 3;
+    for (let a = 0; a <= n; a++) {
+      const u = a / n;
+      const s = s0 + (s1 - s0) * u;
+      const yb = up > 0 ? top(s) : -bot(s);
+      const hh = h(u);
+      vert(0.5 - s, yb - up * 0.006, 0, s, u, 2, 0);
+      vert(0.5 - s - 0.75 * hh, yb + up * hh, 0, s + 0.75 * hh, u, 2, 1);
+    }
+    for (let a = 0; a < n; a++) {
+      const i = f0 + a * 2;
+      I.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+    }
+  };
+  fin(0.27, 0.39, (u) => 0.045 * Math.pow(Math.sin(Math.PI * u), 0.7), 1);
+  fin(0.42, 0.75, (u) => 0.012 + 0.07 * Math.exp(-u * 6), 1);
+  fin(0.47, 0.75, (u) => 0.01 + 0.06 * Math.exp(-u * 6), -1);
+
+  // the pectorals: long sickles low behind the gill cover, swept back along the flank
+  for (const side of [1, -1]) {
+    const n = tier === 'low' ? 5 : 8;
+    const f0 = P.length / 3;
+    for (let a = 0; a <= n; a++) {
+      const r = a / n;
+      const z = side * (0.064 + 0.045 * r);
+      const sl = 0.2 + 0.25 * r;
+      const st = 0.24 + 0.21 * Math.pow(r, 0.75);
+      vert(0.5 - sl, -0.022 - 0.04 * r + 0.012 * Math.sin(Math.PI * r), z, sl, r, 3, 0);
+      vert(0.5 - st, -0.052 - 0.01 * Math.pow(r, 0.75), z, st, r, 3, 1);
+    }
+    for (let a = 0; a < n; a++) {
+      const i = f0 + a * 2;
+      I.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+    }
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('aBody', new THREE.Float32BufferAttribute(A, 4));
+  g.setIndex(I);
+  g.computeVertexNormals();
+  return g;
+}
+
+// The stroke: a wave a body long runs from head to tail, swinging the head a little, the tail most.
+const FISH_VERT = /* glsl */ `
+attribute vec4 aBody;
+attribute vec4 aFish; // tail phase, tone, stroke, spare
+varying vec4 vBody;
+varying vec3 vFishL;
+varying float vTone;
+float fishEnv(float s) { return 0.028 - 0.06 * s + 0.135 * s * s; }
+`;
+const FISH_NORMAL = /* glsl */ `
+  float fS = 0.5 - position.x;
+  float fPh = aFish.x - 5.984 * fS;
+  float fAmp = aFish.z;
+  float fDz = fAmp * ((-0.06 + 0.27 * fS) * sin(fPh) - 5.984 * fishEnv(fS) * cos(fPh));
+  objectNormal = normalize(vec3(objectNormal.x + fDz * objectNormal.z, objectNormal.y, objectNormal.z));
+`;
+const FISH_MOVE = /* glsl */ `
+  transformed.z += fAmp * fishEnv(fS) * sin(fPh);
+  vBody = aBody;
+  vFishL = position;
+  vTone = aFish.y;
+`;
+const FISH_FRAG = /* glsl */ `
+uniform float uFishFlash;
+varying vec4 vBody;
+varying vec3 vFishL;
+varying float vTone;
+float fishMetal = 1.0;
+float fishRough = 0.3;
+float fishFlank = 0.0;
+`;
+// Detail fades out where it would be thinner than a pixel, so a distant fish never sparkles.
+const FISH_SKIN = /* glsl */ `
+{
+  float s = vBody.x;
+  float a = vBody.y;
+  float pxl = fwidth(vFishL.x);
+  float fa = fwidth(a);
+  float seen = clamp(0.035 / max(pxl, 1e-4) - 0.4, 0.0, 1.0);
+  float backK = smoothstep(0.3, 0.72, a);
+  float bellyK = smoothstep(-0.2, -0.75, a);
+  float er = length(vec2(vFishL.x - 0.43, vFishL.y - 0.024));
+  float iris = 1.0 - smoothstep(0.027, 0.027 + pxl, er);
+  float pupil = 1.0 - smoothstep(0.015, 0.015 + pxl, er);
+  if (vBody.z < 0.5) {
+    vec3 dark = mix(vec3(0.05, 0.12, 0.19), vec3(0.07, 0.16, 0.15), vTone);
+    vec3 col = mix(vec3(0.86, 0.9, 0.93), dark, backK);
+    col = mix(col, vec3(0.95, 0.96, 0.97), bellyK);
+    // the lateral line arches over the pectoral fin, then runs straight back over keeled scutes
+    float ly = mix(0.42, 0.02, smoothstep(0.26, 0.56, s));
+    float lw = 0.03 + 1.5 * fa;
+    float line = (1.0 - smoothstep(lw * 0.5, lw, abs(a - ly))) * smoothstep(0.17, 0.22, s) * (1.0 - smoothstep(0.76, 0.8, s));
+    col = mix(col, mix(vec3(0.22, 0.28, 0.32), vec3(1.0), smoothstep(0.55, 0.62, s)), line * seen * 0.55);
+    // the gill cover's edge, and the dark spot at its top
+    float gx = 0.285 + 0.025 * a * a;
+    float gill = (1.0 - smoothstep(0.003, 0.003 + 1.5 * pxl, abs(vFishL.x - gx))) * (1.0 - smoothstep(0.55, 0.85, abs(a)));
+    col *= 1.0 - 0.3 * gill * seen;
+    float spot = 1.0 - smoothstep(0.012, 0.012 + pxl, length(vec2(vFishL.x - 0.292, vFishL.y - 0.07)));
+    col = mix(col, vec3(0.04, 0.06, 0.08), spot * 0.8 * seen);
+    // the eye: a black pupil in a gold-silver iris
+    col = mix(col, vec3(0.8, 0.72, 0.48), iris);
+    col = mix(col, vec3(0.01), pupil);
+    diffuseColor.rgb = col;
+    fishMetal = mix(mix(1.0, 0.45, backK), 0.55, bellyK) * (1.0 - pupil);
+    fishRough = mix(mix(0.24, 0.42, backK), 0.34, bellyK) * (1.0 - 0.75 * pupil);
+    fishFlank = (1.0 - backK) * (1.0 - 0.6 * bellyK) * (1.0 - iris);
+  } else {
+    // fins are thin and dusky: a yellow cast in the tail, darker toward every edge
+    float v = vBody.w;
+    vec3 fin = vBody.z < 1.5 ? mix(vec3(0.5, 0.47, 0.3), vec3(0.1, 0.12, 0.13), smoothstep(0.45, 1.0, v))
+      : vBody.z < 2.5 ? mix(vec3(0.28, 0.33, 0.37), vec3(0.08, 0.11, 0.14), v)
+      : mix(vec3(0.62, 0.62, 0.52), vec3(0.4, 0.42, 0.4), v);
+    diffuseColor.rgb = fin;
+    fishMetal = 0.25;
+    fishRough = 0.45;
+    fishFlank = 0.0;
+  }
+}
+`;
+// A silver flank turned to the sun throws it straight into the lens.
+const FISH_FLASH = /* glsl */ `
+{
+  vec3 sunV = normalize((viewMatrix * vec4(${glv(SUN)}, 0.0)).xyz);
+  vec3 rv = reflect(-normalize(vViewPosition), normal);
+  float small = smoothstep(0.03, 0.12, fwidth(vFishL.x));
+  float flash = pow(max(dot(rv, sunV), 0.0), mix(16.0, 7.0, small)) * fishFlank * (1.0 - 0.9 * whaleOcc);
+  totalEmissiveRadiance += vec3(1.0, 0.97, 0.9) * flash * uFishFlash * (1.0 - 0.55 * small);
+}
+`;
+
 export function createUndersea(_renderer: THREE.WebGLRenderer, quality: SetQuality): FilmSet {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(34, 1, 0.05, 600);
@@ -852,38 +1079,81 @@ export function createUndersea(_renderer: THREE.WebGLRenderer, quality: SetQuali
     return { u, group: g };
   });
 
-  // a school of silver fish turning over the line
-  const fishGeo = (() => {
-    const g = new THREE.SphereGeometry(0.5, 12, 8);
-    const p = g.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i);
-      const t = 0.5 - x;
-      p.setXYZ(i, x * 0.34, p.getY(i) * 0.1 * (0.4 + t), p.getZ(i) * 0.035 * (0.3 + t));
-    }
-    g.computeVertexNormals();
-    return g;
-  })();
-  const fishMat = new THREE.MeshPhysicalMaterial({ color: 0xdfe8ec, metalness: 1, roughness: 0.18, envMapIntensity: 1.8 });
-  fishMat.onBeforeCompile = (sh) => shaderFog(sh, fogU);
-  const fish = new THREE.InstancedMesh(fishGeo, fishMat, FISH);
+  // ---- the school (see fishGeometry): silver jacks milling over the line, posed each frame in poseSchool
+  const fishGeo = fishGeometry(quality.tier);
+  const fishMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 1, roughness: 0.3, envMapIntensity: 1.8, iridescence: 0.6, iridescenceIOR: 1.38, side: THREE.DoubleSide });
+  const fishFlash = { value: 2.2 };
+  fishMat.onBeforeCompile = (sh) => {
+    shaderFog(sh, fogU);
+    sh.uniforms.uFishFlash = fishFlash;
+    sh.vertexShader = sh.vertexShader
+      // fog each fish where it is, not at the mesh's origin
+      .replace('vSea = (modelMatrix * vec4(transformed, 1.0)).xyz;', 'vSea = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;')
+      .replace('#include <common>', `#include <common>\n${FISH_VERT}`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n${FISH_NORMAL}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${FISH_MOVE}`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\n${FISH_FRAG}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${FISH_SKIN}`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = fishRough;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = fishMetal;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${FISH_FLASH}`);
+  };
+  // Each fish keeps a lane in the ring: a place round it, out from its centre line and up, packed so no
+  // two lanes come closer than a fish's width (along the swim, its length).
+  type Fish = { a: number; r: number; h: number; size: number; amp: number; ph: number; f: number; tone: number; w1: number; w2: number; w3: number; fw: number; fp: number; fs: number };
+  const slots: Fish[] = [];
+  const per = Math.PI * 2 * Math.sqrt((MILL_RX * MILL_RX + MILL_RZ * MILL_RZ) / 2);
+  for (let n = 1; slots.length < FISH[quality.tier] && n < FISH[quality.tier] * 50; n++) {
+    const a = hash(n, 41) * Math.PI * 2;
+    const r = (hash(n, 42) * 2 - 1) * TUBE_R;
+    const h = (hash(n, 43) * 2 - 1) * TUBE_H;
+    if ((r / TUBE_R) ** 2 + (h / TUBE_H) ** 2 > 1) continue;
+    const near = slots.some((o) => {
+      const da = Math.abs(a - o.a);
+      const du = (Math.min(da, Math.PI * 2 - da) * per) / (Math.PI * 2);
+      return du * du * 0.42 + (r - o.r) ** 2 + (h - o.h) ** 2 < 0.42 * 0.42;
+    });
+    if (near) continue;
+    slots.push({
+      a,
+      r,
+      h,
+      size: 0.34 + hash(n, 44) * 0.14,
+      amp: 0.85 + hash(n, 54) * 0.3,
+      ph: hash(n, 45) * Math.PI * 2,
+      f: (2.3 + hash(n, 46) * 0.7) * Math.PI * 2,
+      tone: hash(n, 47),
+      w1: hash(n, 48) * Math.PI * 2,
+      w2: hash(n, 49) * Math.PI * 2,
+      w3: hash(n, 50) * Math.PI * 2,
+      fw: (Math.PI * 2) / (7 + hash(n, 51) * 9),
+      fp: hash(n, 52) * Math.PI * 2,
+      fs: hash(n, 53) > 0.5 ? 1 : -1,
+    });
+  }
+  const fishA = new THREE.InstancedBufferAttribute(new Float32Array(slots.length * 4), 4);
+  fishA.setUsage(THREE.DynamicDrawUsage);
+  fishGeo.setAttribute('aFish', fishA);
+  const fish = new THREE.InstancedMesh(fishGeo, fishMat, slots.length);
+  fish.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   fish.frustumCulled = false;
   scene.add(fish);
-  const fishM = new THREE.Matrix4();
-  const fishQ = new THREE.Quaternion();
-  const fishP = new THREE.Vector3();
-  const fishN = new THREE.Vector3();
-  const fishS = new THREE.Vector3();
-  const fishUp = new THREE.Vector3(0, 1, 0);
-  const fishLook = new THREE.Matrix4();
-  const SCHOOL = new THREE.Vector3(0.6, -8.6, -6);
-  // the school drops toward the sand as the big shadow crosses it
-  const school = SCHOOL.clone();
-  const fishAt = (k: number, t: number, out: THREE.Vector3) => {
-    const a = t * (0.32 + hash(k, 31) * 0.05) + hash(k, 32) * 6.283;
-    const r = 2.1 + hash(k, 33) * 1.6 + Math.sin(t * 0.6 + k) * 0.25;
-    out.set(school.x + Math.cos(a) * r, school.y + (hash(k, 34) - 0.5) * 1.6 + Math.sin(a * 2 + k) * 0.3, school.z + Math.sin(a) * r * 1.5);
-    return out;
+  /** Where a fish's lane carries it at time t: round a leaning, saddled ring that breathes a little. */
+  const millAt = (f: Fish, t: number, out: THREE.Vector3) => {
+    const a = f.a + MILL_W * t + 0.035 * Math.sin(0.21 * t + f.w3);
+    const r = f.r + 0.1 * Math.sin(0.29 * t + f.w1);
+    const h = f.h * (1 + 0.07 * Math.sin(0.13 * t + 1.3)) + 0.08 * Math.sin(0.33 * t + f.w2);
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const nl = Math.hypot(ca * MILL_RZ, sa * MILL_RX);
+    const x = MILL_RX * ca + (r * ca * MILL_RZ) / nl;
+    const z = MILL_RZ * sa + (r * sa * MILL_RX) / nl;
+    const y = h + 0.38 * Math.sin(2 * a + 0.6);
+    const tx = 0.07 + 0.03 * Math.sin(0.05 * t);
+    const tz = 0.05 * Math.sin(0.04 * t + 2);
+    const y1 = y * Math.cos(tx) - z * Math.sin(tx);
+    return out.set(MILL_C.x + x * Math.cos(tz) - y1 * Math.sin(tz), MILL_C.y + x * Math.sin(tz) + y1 * Math.cos(tz), MILL_C.z + y * Math.sin(tx) + z * Math.cos(tx));
   };
 
   // beads of light that ride the pulses (they bloom into stars)
@@ -1200,6 +1470,146 @@ export function createUndersea(_renderer: THREE.WebGLRenderer, quality: SetQuali
     }
     return sh * box.w;
   }
+  // ---- the school's pose, each frame. The fish give way to the whale as to one spine: a bow ahead of
+  // its snout, the body, and a wake that narrows behind the flukes. Each is pushed straight out from the
+  // spine across an ellipse as wide as the flippers and flukes reach and as deep as the body below it,
+  // most where it is closest; the push is smooth and never folds the school over on itself. They keep
+  // a few metres from the lens too, as fish do from a diver.
+  const SPINE = WHALE_NODES.length + 2;
+  const spine = Array.from({ length: SPINE }, () => new THREE.Vector3());
+  // where along the whale each spine point is (ahead of the snout below 0, the wake beyond 1)
+  const spineS = [-2.4 / WL, ...WHALE_NODES, WHALE_NODES[WHALE_NODES.length - 1] + 5.5 / WL];
+  const bump = (s: number, c: number, w: number) => Math.exp(-(((s - c) / w) ** 2));
+  // the keep-out's half-width and depth below the spine, smooth along it so no fish is ever jerked
+  const flukes = (s: number) => bump(s, 1, s < 1 ? 0.08 : 0.25);
+  const keepW = (s: number) => {
+    const b = Math.min(1, Math.max(0, s));
+    return bodyW(b) * nose(b) + 0.6 * bump(s, -0.02, 0.08) + 3.2 * bump(s, 0.42, 0.12) + 2 * flukes(s);
+  };
+  const keepH = (s: number) => {
+    const b = Math.min(1, Math.max(0, s));
+    return bodyB(b) * nose(b) + 0.6 * bump(s, -0.02, 0.08) + 0.6 * bump(s, 0.42, 0.12) + 0.9 * flukes(s);
+  };
+  function whaleSpine() {
+    spine[0].copy(nodeW[0]).addScaledVector(WHALE_DIR, 2.4);
+    WHALE_NODES.forEach((_, i) => spine[i + 1].copy(nodeW[i]));
+    spine[SPINE - 1].copy(nodeW[WHALE_NODES.length - 1]).addScaledVector(WHALE_DIR, -5.5);
+  }
+  function giveWhale(px: number, py: number, pz: number, out: THREE.Vector3) {
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    let sw = 0;
+    for (let i = 0; i < SPINE - 1; i++) {
+      const a = spine[i];
+      const b = spine[i + 1];
+      const bx = b.x - a.x;
+      const by = b.y - a.y;
+      const bz = b.z - a.z;
+      const qx = px - a.x;
+      const qy = py - a.y;
+      const qz = pz - a.z;
+      const k = Math.min(1, Math.max(0, (qx * bx + qy * by + qz * bz) / Math.max(bx * bx + by * by + bz * bz, 1e-6)));
+      const dx = qx - bx * k;
+      const dy = qy - by * k;
+      const dz = qz - bz * k;
+      const sk = lerp(spineS[i], spineS[i + 1], k);
+      const W = keepW(sk) + FISH_GAP;
+      const H = keepH(sk) + FISH_GAP;
+      const lat = dx * wSide.x + dy * wSide.y + dz * wSide.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      const da2 = (lat * lat) / (W * W) + Math.max(0, d2 - lat * lat) / (H * H);
+      if (da2 > 16) continue;
+      const m = Math.exp(-da2 / 1.6);
+      const d = Math.sqrt(d2);
+      // the keep-out's radius in this direction, in metres; whatever is close above the spine goes down
+      const push = (m * d) / Math.max(Math.sqrt(da2), 1e-4);
+      const ey = dy - Math.max(0, 1 - d) * 0.5;
+      const el = Math.hypot(dx, ey, dz) || 1;
+      const wt = m * m;
+      sx += (dx / el) * push * wt;
+      sy += (ey / el) * push * wt;
+      sz += (dz / el) * push * wt;
+      sw += wt;
+    }
+    return sw > 1e-9 ? out.set(sx / sw, sy / sw, sz / sw) : out.set(0, 0, 0);
+  }
+  function giveLens(px: number, py: number, pz: number, cam: THREE.Vector3, out: THREE.Vector3) {
+    const dx = px - cam.x;
+    const dy = py - cam.y;
+    const dz = pz - cam.z;
+    const d = Math.hypot(dx, dy, dz) || 1;
+    const m = 2.6 * Math.exp(-(d * d) / 10.8);
+    return out.set((dx / d) * m, (dy / d) * m, (dz / d) * m);
+  }
+  const B3 = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const P3 = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const gw = new THREE.Vector3();
+  const g0 = new THREE.Vector3();
+  const hd = new THREE.Vector3();
+  const bd = new THREE.Vector3();
+  const sd = new THREE.Vector3();
+  const upv = new THREE.Vector3();
+  const v1 = new THREE.Vector3();
+  const v2 = new THREE.Vector3();
+  const fM = new THREE.Matrix4();
+  function poseSchool(time: number, whaleIn: boolean, cam: THREE.Vector3) {
+    if (whaleIn) whaleSpine();
+    const arr = fishA.array as Float32Array;
+    for (let k = 0; k < slots.length; k++) {
+      const f = slots[k];
+      g0.set(0, 0, 0);
+      // three moments 0.3 s apart: the middle is where it is, the ends give its heading
+      for (let i = 0; i < 3; i++) {
+        const tau = (i - 1) * FISH_DT;
+        const b = millAt(f, time + tau, B3[i]);
+        const P = P3[i].copy(b);
+        if (whaleIn) {
+          // the whale's field moves on with it, so a fish turns away as it comes and back once it has passed
+          const sh = WHALE_DRIFT * tau;
+          P.add(giveWhale(b.x - WHALE_DIR.x * sh, b.y - WHALE_DIR.y * sh, b.z - WHALE_DIR.z * sh, gw));
+          if (i === 1) g0.copy(gw);
+        }
+        P.add(giveLens(b.x, b.y, b.z, cam, gw));
+      }
+      // its heading: the lane's own way, turned aside (at most about 30 degrees) by the sideways part of
+      // the give, so it never swims backwards and never swings faster than the give itself changes
+      bd.subVectors(B3[2], B3[0]);
+      const run = Math.max(bd.length(), 1e-4);
+      bd.divideScalar(run);
+      hd.subVectors(P3[2], P3[0]).addScaledVector(bd, -run);
+      hd.addScaledVector(bd, -hd.dot(bd)).divideScalar(run);
+      hd.multiplyScalar(0.6 / Math.sqrt(1 + hd.lengthSq())).add(bd).normalize();
+      const yy = 0.55 * Math.tanh(hd.y / 0.55);
+      const hh = Math.sqrt(1 - yy * yy) / Math.max(1e-6, Math.hypot(hd.x, hd.z));
+      hd.set(hd.x * hh, yy, hd.z * hh);
+      sd.set(-hd.z, 0, hd.x).normalize();
+      upv.crossVectors(sd, hd);
+      // bank with the ring's turn, lean while giving way, and now and then roll a flank up to the light
+      v1.subVectors(B3[1], B3[0]);
+      v2.subVectors(B3[2], B3[1]);
+      const turn = (v1.z * v2.x - v1.x * v2.z) / Math.max(1e-6, v1.length() * v2.length());
+      const roll = -0.5 * Math.tanh((turn * 12) / 0.5) + 0.4 * Math.tanh(g0.dot(sd) / 1.2) + f.fs * 0.6 * Math.pow(0.5 + 0.5 * Math.sin(f.fw * time + f.fp), 14);
+      const cr = Math.cos(roll);
+      const sr = Math.sin(roll);
+      const sc = f.size;
+      const P = P3[1];
+      // columns: the nose (+x), the back (+y) and the right side (+z), turned by the roll about the nose
+      fM.set(
+        hd.x * sc, (upv.x * cr + sd.x * sr) * sc, (sd.x * cr - upv.x * sr) * sc, P.x,
+        hd.y * sc, (upv.y * cr + sd.y * sr) * sc, (sd.y * cr - upv.y * sr) * sc, P.y,
+        hd.z * sc, (upv.z * cr + sd.z * sr) * sc, (sd.z * cr - upv.z * sr) * sc, P.z,
+        0, 0, 0, 1,
+      );
+      fish.setMatrixAt(k, fM);
+      arr[k * 4] = (f.ph + f.f * time) % (Math.PI * 2);
+      arr[k * 4 + 1] = f.tone;
+      arr[k * 4 + 2] = f.amp * (1 + 0.9 * smooth(0.05, 0.9, g0.length()));
+      arr[k * 4 + 3] = 0;
+    }
+    fish.instanceMatrix.needsUpdate = true;
+    fishA.needsUpdate = true;
+  }
   let whaleLast = -1e9;
   let whaleDrift = 0;
   const camP = new THREE.Vector3();
@@ -1245,22 +1655,10 @@ export function createUndersea(_renderer: THREE.WebGLRenderer, quality: SetQuali
       else box.w = 0;
       rayK.value = 0.13 * smooth(-0.35, -0.22, p) * (1 - smooth(0.32, 0.41, p));
       rays.visible = rayK.value > 0.001;
-      school.set(SCHOOL.x, SCHOOL.y - occAt(SCHOOL) * 1.1, SCHOOL.z);
-
-      for (let k = 0; k < FISH; k++) {
-        fishAt(k, time, fishP);
-        fishAt(k, time + 0.05, fishN);
-        fishLook.lookAt(fishN, fishP, fishUp);
-        fishQ.setFromRotationMatrix(fishLook).multiply(new THREE.Quaternion().setFromAxisAngle(fishUp, Math.PI / 2));
-        const sc = 0.75 + hash(k, 35) * 0.5;
-        fishS.set(sc, sc, sc);
-        fish.setMatrixAt(k, fishM.compose(fishP, fishQ, fishS));
-      }
-      fish.instanceMatrix.needsUpdate = true;
-
       const s = sampleShots(SHOTS, p);
       let shot: Shot = s;
       camP.set(s.cam[0], s.cam[1], s.cam[2]);
+      poseSchool(time, whaleOn, camP);
       // The camera looks up to follow it over, the head first and the flukes last, then lets it go.
       const gate = whaleOn && !WHALE_CAM ? smooth(-0.22, -0.06, p) * (1 - smooth(0.24, 0.33, p)) : 0;
       if (gate > 0) {

@@ -13,7 +13,7 @@ import { createSolar } from './sets/solar';
 import { createUndersea } from './sets/undersea';
 // Foundation is the Roots world (round 4); cascade.ts stays on disk until the lead removes it.
 import { createRoots } from './sets/roots';
-import { createOrbit, orbitIsland, orbitWindow, type OrbitSet } from './sets/orbit'; // round 4 orbit: rise to space, One Love, dive
+import { createOrbit, orbitIsland, orbitStillReady, orbitWindow, type OrbitSet } from './sets/orbit'; // round 4 orbit: rise to space, One Love, dive (round 5: orbitStillReady)
 import { sampleShots, type FilmSet, type SetLook, type SetQuality } from './sets/kit';
 
 // The four pillars are their own worlds. Each builder makes one set; the film renders it in
@@ -343,6 +343,8 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     const morph = morphAt(c);
     island.update({ islandGlow: s.islandGlow, lagoonGlow: s.lagoonGlow, caustics: s.caustics * sunUp, coin: s.coin, time, electric: s.electric, sunUp, morph: morph ?? undefined });
     ocean.uniforms.uPanHole.value = morph ? morph.pan : 0;
+    // The climb to orbit: haze the sea seen steeply from above (ocean.ts).
+    ocean.uniforms.uClimbHaze.value = c > 4.48 && c < 4.8 ? THREE.MathUtils.smoothstep(c, 4.5, 4.56) * (1 - THREE.MathUtils.smoothstep(c, 4.72, 4.78)) : 0;
 
     // Sun by day, moon by night; the lightning brings its own light.
     const sv = THREE.MathUtils.smoothstep(s.sunEl, -3, 4);
@@ -747,6 +749,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
   lightning.unprime();
   render(0);
   frameCount = 1;
+  if (still) await orbitStillReady(c); // round 5 olb: a still of the logo footage waits for its frame
   opts.onReady?.();
   introStarted = true;
   last = performance.now();

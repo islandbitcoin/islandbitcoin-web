@@ -1,7 +1,7 @@
 // More ways through the day than scrolling: a sideways swipe, the arrow and page keys, the
 // chapter rail, and a small control that steps through the scenes or plays them as a film.
 // A scene is one of the film's twelve keys (ANCHORS in film/timeline.ts). Travel between
-// scenes is an eased scroll, so the film plays the transition on the way.
+// scenes is a scroll at an even pace, so the film plays the transition on the way.
 import { ANCHORS } from './film/timeline';
 
 export interface NavHooks {
@@ -17,8 +17,18 @@ interface SoundApi {
 
 const SWIPE_MIN = 50;
 const SWIPE_RATIO = 1.4;
-const PLAY_TRAVEL = 4600;
+// Play: one scene's trip takes PLAY_TRAVEL times its weight, then the film holds there.
+const PLAY_TRAVEL = 4800;
 const PLAY_HOLD = 1900;
+// Longer holds where there is something to stay for: the One Love spin and its theme (5), and
+// the panyard's players and calypso (7).
+const HOLD: Record<number, number> = { 5: 5200, 7: 3200 };
+// How much longer the trip into scene k takes than a plain one, by what happens on the way:
+// the lightning (4), the climb to space (5), the dive and the build (6), the island turning
+// into the pan (7), the halo into the sun (8), and the dissolves into the pillar worlds.
+const WEIGHT = [1, 1, 1, 1, 1.2, 1.5, 1.5, 1.25, 1.2, 1.1, 1.15, 1.1];
+// Share of a trip spent speeding up, and again slowing down; the rest is an even cruise.
+const RAMP = 0.22;
 const HINT_KEY = 'ib:swipe-hint';
 const SOUND_KEY = 'ib:sound';
 
@@ -31,7 +41,19 @@ const ICONS = {
   chevron: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>',
 };
 
-const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+/** Share of the trip covered at time share t: speed rises smoothly to an even cruise, holds it,
+ *  and eases off at the end. A transition anywhere in the trip plays at the cruise speed,
+ *  about 1.3 times the average (an ease-in-out curve peaked at 3 times, mid-trip, which is
+ *  where the scene edges are). */
+function cruise(t: number) {
+  const v = 1 / (1 - RAMP);
+  const up = (x: number) => v * (x / 2 - (RAMP / (2 * Math.PI)) * Math.sin((Math.PI * x) / RAMP));
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  if (t < RAMP) return up(t);
+  if (t > 1 - RAMP) return 1 - up(1 - t);
+  return v * (t - RAMP / 2);
+}
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 function stored(kind: 'local' | 'session', key: string, value?: string): string | null {
@@ -85,11 +107,29 @@ export function initNav(hooks: NavHooks) {
     heading = -1;
   }
 
+  // The trip runs in film position, so every stretch of the film passes at the same pace
+  // however tall its chapter is on the page. u is the film position, carried on linearly
+  // above the first scene and below the last.
+  function uAt(y: number) {
+    const a = hooks.anchors();
+    const n = a.length - 1;
+    if (y <= a[0]) return (y - a[0]) / (a[1] - a[0]);
+    if (y >= a[n]) return n + (y - a[n]) / (a[n] - a[n - 1]);
+    return hooks.cAt(y);
+  }
+  function yAt(u: number) {
+    const a = hooks.anchors();
+    const n = a.length - 1;
+    if (u <= 0) return Math.max(0, a[0] + u * (a[1] - a[0]));
+    if (u >= n) return a[n] + (u - n) * (a[n] - a[n - 1]);
+    const i = Math.floor(u);
+    return a[i] + (u - i) * (a[i + 1] - a[i]);
+  }
+
   function travel(k: number, ms: number, done?: () => void): boolean {
     stopTween();
-    const from = scrollY;
     const to = sceneY(k);
-    if (Math.abs(to - from) < 2) {
+    if (Math.abs(to - scrollY) < 2) {
       done?.();
       return false;
     }
@@ -99,10 +139,12 @@ export function initNav(hooks: NavHooks) {
       return true;
     }
     heading = k;
+    const u0 = uAt(scrollY);
+    const u1 = uAt(to);
     const t0 = performance.now();
     const frame = (now: number) => {
       const t = Math.min(1, (now - t0) / ms);
-      scrollTo({ top: from + (to - from) * easeInOutCubic(t), behavior: 'instant' });
+      scrollTo({ top: t < 1 ? yAt(u0 + (u1 - u0) * cruise(t)) : to, behavior: 'instant' });
       if (t < 1) {
         raf = requestAnimationFrame(frame);
       } else {
@@ -115,11 +157,13 @@ export function initNav(hooks: NavHooks) {
     return true;
   }
 
-  /** Travel to scene k, taking longer the further it is: 1.1 s for one scene, up to 2.4 s. */
+  /** Travel to scene k. One scene takes 2.2 s times that scene's weight; a long jump takes up
+   *  to 4.8 s. */
   function go(k: number) {
     const dist = Math.abs(k - here());
-    // Half the speed of round 3 (owner, round 4): 2.2 s for one scene, up to 4.8 s for a long jump.
-    return travel(k, 2200 + 2600 * clamp((dist - 1) / 4, 0, 1));
+    // Half the speed of round 3 (owner, round 4); round 5 adds the even pace and the weights.
+    const ms = dist <= 1.2 ? 2200 * WEIGHT[Math.max(k, Math.ceil(here() - 0.01))] : 2200 + 2600 * clamp((dist - 1) / 4, 0, 1);
+    return travel(k, ms);
   }
 
   /** One scene forward or back from `aim` (the scene a tween was heading for), or from here.
@@ -146,8 +190,9 @@ export function initNav(hooks: NavHooks) {
       setPlaying(false);
       return;
     }
-    travel(k, PLAY_TRAVEL, () => {
-      if (playing) holdTimer = window.setTimeout(advance, reduced ? PLAY_TRAVEL + PLAY_HOLD : PLAY_HOLD);
+    travel(k, PLAY_TRAVEL * WEIGHT[k], () => {
+      const hold = HOLD[k] ?? PLAY_HOLD;
+      if (playing) holdTimer = window.setTimeout(advance, reduced ? PLAY_TRAVEL + hold : hold);
     });
   }
   function play() {

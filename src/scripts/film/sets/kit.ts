@@ -1205,3 +1205,136 @@ Pan panField(vec2 q) {
   return pn;
 }
 `;
+
+// ---- round 5, cliff builder: the cliff plant atlas (fern fronds and hanging creepers) that
+// island.ts grows on its cliff faces. Painted at runtime like the atlases above.
+/**
+ * 1024 x 512, alpha cut. Top half (v 0.5 to 1): one fern frond, its rachis along u from the base
+ * (u 0) to the tip (u 1) at v 0.75. Bottom half (v 0 to 0.5): four 256 px cells of creeper, each a
+ * stem hanging from the cell's top edge with heart-shaped leaves on short stalks both sides.
+ */
+function paintCliffPlants() {
+  const W = 1024;
+  const H = 512;
+  const { c, g } = paintCanvas(W, H);
+  const r = plantRandom(29);
+  g.clearRect(0, 0, W, H);
+  // the frond: alternate pinnae, longest a quarter of the way out, each cut into paired lobes
+  const Y = 128;
+  const X0 = 6;
+  const X1 = 1016;
+  const n = 64;
+  for (let i = 0; i < n; i++) {
+    const side = i % 2 ? 1 : -1;
+    const t = (i + 0.5) / n;
+    const x = X0 + 6 + t * (X1 - X0 - 12);
+    const reach = 106 * (t < 0.25 ? 0.55 + 0.45 * Math.sin((t / 0.25) * (Math.PI / 2)) : 1 - 0.88 * Math.pow((t - 0.25) / 0.75, 1.3));
+    const ang = 1.2 - 0.5 * t;
+    const len = Math.min(reach / Math.sin(ang), 140);
+    const dx = Math.cos(ang);
+    const dy = Math.sin(ang) * side;
+    const lum = 150 + r() * 80;
+    const m = Math.max(3, Math.round(len / 10));
+    for (let j = 0; j < m; j++) {
+      const q = (j + 0.5) / m;
+      const cx = x + dx * len * q;
+      const cy = Y + dy * len * q;
+      const a = (len / m) * 0.62;
+      const b = (len * 0.075 + 2.5) * (1 - 0.55 * q);
+      for (const s of [-1, 1]) {
+        // the lobe toward the frond's tip a little lighter, as if lit along the frond
+        const l = lum * (s > 0 ? 1 : 0.8);
+        g.fillStyle = `rgb(${(l * 0.84) | 0},${l | 0},${(l * 0.62) | 0})`;
+        g.beginPath();
+        g.ellipse(cx - dy * s * b * 0.55, cy + dx * s * b * 0.55, b * 0.75, a * 0.72, Math.atan2(dy, dx) + s * 1.0, 0, PTAU);
+        g.fill();
+      }
+    }
+    g.strokeStyle = 'rgba(232,236,180,0.45)';
+    g.lineWidth = 1.4;
+    g.beginPath();
+    g.moveTo(x, Y);
+    g.lineTo(x + dx * len * 0.95, Y + dy * len * 0.95);
+    g.stroke();
+  }
+  g.fillStyle = 'rgb(168,160,96)';
+  g.beginPath();
+  g.moveTo(X0, Y - 3);
+  g.lineTo(X1, Y - 0.75);
+  g.lineTo(X1, Y + 0.75);
+  g.lineTo(X0, Y + 3);
+  g.closePath();
+  g.fill();
+  // the creeper: hanging sprigs of heart-shaped leaves, veined, on a wavy stem
+  const leaf = (x: number, y: number, ang: number, len: number, lum: number, young: boolean) => {
+    g.save();
+    g.translate(x, y);
+    g.rotate(ang);
+    const wid = len * 0.84;
+    const k = young ? [0.96, 1, 0.52] : [0.84, 1, 0.66];
+    const lit = `rgb(${(lum * k[0]) | 0},${(lum * k[1]) | 0},${(lum * k[2]) | 0})`;
+    const shade = `rgb(${(lum * k[0] * 0.66) | 0},${(lum * 0.72) | 0},${(lum * k[2] * 0.66) | 0})`;
+    const gr = g.createLinearGradient(0, -wid / 2, 0, wid / 2);
+    gr.addColorStop(0, shade);
+    gr.addColorStop(0.42, lit);
+    gr.addColorStop(0.5, lit);
+    gr.addColorStop(0.54, shade);
+    gr.addColorStop(1, shade);
+    g.fillStyle = gr;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.bezierCurveTo(-len * 0.18, -wid * 0.66, len * 0.5, -wid * 0.68, len, 0);
+    g.bezierCurveTo(len * 0.5, wid * 0.68, -len * 0.18, wid * 0.66, 0, 0);
+    g.fill();
+    g.strokeStyle = 'rgba(244,248,206,0.36)';
+    g.lineWidth = Math.max(1, len * 0.035);
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(len * 0.9, 0);
+    g.stroke();
+    g.lineWidth = Math.max(0.7, len * 0.018);
+    for (let v = 1; v <= 3; v++) {
+      const x0 = len * (0.06 + v * 0.18);
+      for (const s of [-1, 1]) {
+        g.beginPath();
+        g.moveTo(x0, 0);
+        g.quadraticCurveTo(x0 + len * 0.1, s * wid * 0.16, x0 + len * 0.22, s * wid * 0.28);
+        g.stroke();
+      }
+    }
+    g.restore();
+  };
+  for (let k = 0; k < 4; k++) {
+    const cx = k * 256 + 128;
+    const wob = (y: number) => cx + Math.sin(y * 0.035 + k * 1.7) * 9;
+    g.strokeStyle = 'rgb(112,104,64)';
+    g.lineWidth = 2.5;
+    g.beginPath();
+    g.moveTo(wob(256), 256);
+    for (let y = 262; y <= 506; y += 6) g.lineTo(wob(y), y);
+    g.stroke();
+    let side = k % 2 ? 1 : -1;
+    for (let y = 262 + r() * 8; y < 436; y += 26 + r() * 12) {
+      side = -side;
+      const sx = wob(y);
+      const pa = Math.PI / 2 - side * (0.7 + r() * 0.5);
+      const px = sx + Math.cos(pa) * 10;
+      const py = y + Math.sin(pa) * 10;
+      g.strokeStyle = 'rgb(124,118,70)';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(sx, y);
+      g.lineTo(px, py);
+      g.stroke();
+      leaf(px, py, pa + side * 0.2, 42 + r() * 26, 110 + r() * 115, r() < 0.14);
+    }
+  }
+  return plantTexture(c);
+}
+
+let cliffTex: THREE.Texture | null = null;
+/** The cliff plant atlas, painted once and shared. */
+export function cliffPlantTexture() {
+  if (!cliffTex) cliffTex = paintCliffPlants();
+  return cliffTex;
+}

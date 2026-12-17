@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { NOISE, SKY, SKY_UNIFORMS } from './glsl';
-import { BUMP, CAUSTIC, PAN_DEPTH, PAN_FIELD, PAN_R, PlantGeo, coconutPalm, palmMaterials, plantMaterial, plantTextures, plantUniforms, type PlantMaterial } from './sets/kit';
+import { BUMP, CAUSTIC, PAN_DEPTH, PAN_FIELD, PAN_R, PlantGeo, cliffPlantTexture, coconutPalm, palmMaterials, plantMaterial, plantTextures, plantUniforms, type PlantMaterial } from './sets/kit';
 
 // The island is the bitcoin logo grown out of the sea. The ₿ is jungle on white sand and its two
 // counters are shallow turquoise lagoons. A ring of red cliffs holds the lagoon, waterfalls pour
@@ -447,20 +447,54 @@ const RING_COLOR = /* glsl */ `
   rock *= 0.62 + 0.38 * gully;
   rock *= 0.85 + 0.15 * grain;
   rock = mix(rock, vec3(0.5, 0.44, 0.38), smoothstep(0.7, 0.95, vnoise(vec2(ang * 18.0, hh * 1.5))) * 0.35);
-  // Green clinging to ledges on the cliff face.
-  float moss = smoothstep(0.62, 0.8, vnoise(vec2(ang * 60.0, hh * 6.0)) + nW.y * 0.6) * smoothstep(0.4, 1.2, hh);
-  rock = mix(rock, vec3(0.1, 0.24, 0.07), moss * 0.85);
+  // The face is laid down in courses, each stepping back at a narrow ledge where moss and plants
+  // take hold (createIsland roots its cliff shrubs and ferns on the same ledges). Detail finer than
+  // a pixel fades out rather than shimmer.
+  float fine = 1.0 - smoothstep(0.012, 0.03, length(fwidth(vWPos)));
+  float course = hh * 2.6 + 0.3 * sin(ang * 5.0 + 1.0) + 0.17 * sin(ang * 11.0 + 2.3) + 0.08 * sin(ang * 23.0 + 0.7) + 0.3 * sin(hh * 1.7 + ang * 3.0) + 0.2 * sin(hh * 4.1 + ang * 7.0 + 0.5) + 0.12 * sin(ang * 41.0 + 1.3) + 0.07 * sin(ang * 97.0 + 0.4);
+  float cf = fract(course);
+  float ledgeK = smoothstep(0.4, 0.7, vnoise(vec2(ang * 13.0, floor(course) * 3.7)));
+  float shelf = (1.0 - smoothstep(0.04, 0.12, cf)) * ledgeK;
+  float grain2 = vnoise(vec2(ang * 700.0, hh * 52.0));
+  float crack = (1.0 - smoothstep(0.0, 0.07, abs(vnoise(vec2(ang * 55.0, hh * 0.9)) - 0.5))) * fine;
+  float rockBump = (0.04 * cf - 0.04 * smoothstep(0.0, 0.1, cf)) * ledgeK + (0.01 * (grain - 0.5) + 0.006 * (grain2 - 0.5)) * fine - 0.008 * crack;
+  rock *= (1.0 - 0.28 * crack) * (0.92 + 0.16 * grain2 * fine);
+  rock *= 1.0 - 0.2 * smoothstep(0.1, 0.16, cf) * (1.0 - smoothstep(0.16, 0.34, cf)) * ledgeK;
+  // The splash zone: dark wet rock at the foot of the face, its upper edge ragged and streaked by
+  // spray, a black band of algae at the waterline and a pale bloom of dried salt above.
+  float splash = 0.3 + 0.14 * vnoise(vec2(ang * 9.0, 4.0)) + 0.06 * vnoise(vec2(ang * 60.0, 1.0));
+  float streak = vnoise(vec2(ang * 170.0, hh * 1.4));
+  float wetRock = 1.0 - smoothstep(splash - 0.08, splash + 0.06, hh - 0.14 * streak);
+  wetRock = max(wetRock, smoothstep(0.72, 0.92, streak) * (1.0 - smoothstep(splash, splash + 0.5, hh)) * 0.75);
+  float algae = (1.0 - smoothstep(0.03, 0.13, hh + 0.05 * vnoise(vec2(ang * 120.0, 2.0)))) * smoothstep(-0.3, -0.05, hh);
+  float salt = smoothstep(0.62, 0.86, vnoise(vec2(ang * 320.0, hh * 2.2))) * fine * smoothstep(splash - 0.02, splash + 0.06, hh) * (1.0 - smoothstep(splash + 0.08, splash + 0.42, hh));
+  rock = mix(rock, vec3(0.66, 0.63, 0.57), salt * 0.25);
+  rock *= 1.0 - 0.4 * wetRock;
+  rock = mix(rock, vec3(0.028, 0.032, 0.024), algae * 0.85);
+  // Moss mats on the ledges and in the damp gullies, finely broken at their edges, thickest high on
+  // the face where the jungle drips; none in the splash zone.
+  float mossN = vnoise(vec2(ang * 150.0, hh * 26.0)) * 0.62 + mix(0.19, vnoise(vec2(ang * 480.0, hh * 84.0)) * 0.38, fine);
+  float mossWant = shelf * 0.62 + smoothstep(0.62, 0.95, gully) * 0.3 * smoothstep(0.7, 1.6, hh) + smoothstep(0.35, 0.85, nW.y) * 0.4;
+  float moss = smoothstep(0.58, 0.66, mossN * 0.5 + mossWant * 0.55) * smoothstep(0.4, 0.8, hh) * (1.0 - wetRock);
+  vec3 mossCol = mix(vec3(0.05, 0.11, 0.025), vec3(0.2, 0.3, 0.06), smoothstep(0.3, 0.8, mossN));
+  rock = mix(rock, mossCol, moss * 0.92);
+  rockBump += moss * 0.008 * mossN;
   vec3 jungle = mix(vec3(0.04, 0.11, 0.03), vec3(0.12, 0.24, 0.06), n1 * 0.6 + n2 * 0.4);
   vec3 sand = mix(vec3(0.96, 0.89, 0.73), vec3(0.88, 0.8, 0.63), n2);
   float isRock = smoothstep(0.4, 0.6, slope + (n2 - 0.5) * 0.22);
   // Under the lagoon the ring's flank is sand.
   isRock *= 1.0 - (1.0 - smoothstep(10.6, 11.4, length(vWPos.xz))) * smoothstep(0.0, -0.15, hh);
+  // The seaward foot is rock down to the water, not beach.
+  isRock = max(isRock, smoothstep(0.88, 0.96, vS) * smoothstep(-0.06, 0.03, hh));
   float isSand = (1.0 - smoothstep(0.24, 0.5, hh + n1 * 0.12)) * (1.0 - isRock);
   vec3 tcol = mix(jungle, sand, isSand);
   tcol = mix(tcol, rock, isRock);
   float wetK = smoothstep(0.12, -0.02, hh) * (1.0 - isRock);
   tcol = mix(tcol, vec3(0.62, 0.53, 0.4), wetK * 0.8);
-  tcol = mix(tcol, tcol * 0.5, smoothstep(0.3, -0.25, hh) * isRock);
+  tcol = mix(tcol, tcol * 0.5, smoothstep(0.02, -0.25, hh) * isRock);
+  // wet rock takes a sheen
+  wetK = max(wetK, wetRock * isRock * 0.85);
+  rockBump *= isRock;
   diffuseColor.rgb = tcol;
 `;
 
@@ -490,7 +524,7 @@ function terrainMaterial(kind: 'ring' | 'isle', u: Record<string, THREE.IUniform
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\n' + PAN_VERT + (kind === 'ring' ? PAN_RING : PAN_ISLE))
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\n' + PAN_VERT + (kind === 'ring' ? PAN_RING + 'varying float vS;\n' : PAN_ISLE))
       .replace(
         '#include <beginnormal_vertex>',
         '#include <beginnormal_vertex>\nvec3 panP = position;\nvec3 panN = objectNormal;\nif (uPan > 0.0) panTarget(position, panP, panN);\nobjectNormal = normalize(mix(objectNormal, panN, uPan));',
@@ -499,10 +533,10 @@ function terrainMaterial(kind: 'ring' | 'isle', u: Record<string, THREE.IUniform
       .replace(
         '#include <worldpos_vertex>',
         // Colour by height on the island, wherever the island has risen to.
-        '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWPos.y -= uRise;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);',
+        '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWPos.y -= uRise;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);' + (kind === 'ring' ? '\nvS = aS;' : ''),
       );
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + TERRAIN_GLSL)
+      .replace('#include <common>', '#include <common>\n' + TERRAIN_GLSL + (kind === 'ring' ? 'varying float vS;\n' : ''))
       .replace(
         '#include <color_fragment>',
         '#include <color_fragment>\n' +
@@ -521,7 +555,9 @@ function terrainMaterial(kind: 'ring' | 'isle', u: Record<string, THREE.IUniform
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 1.0, uPan);')
       .replace(
         '#include <normal_fragment_maps>',
-        '#include <normal_fragment_maps>\nif (uPan > 0.001) normal = bumpNormal(-vViewPosition, normal, pn.h * PK * uPan, faceDirection);',
+        '#include <normal_fragment_maps>\n' +
+          (kind === 'ring' ? 'normal = bumpNormal(-vViewPosition, normal, rockBump * (1.0 - uPan), faceDirection);\n' : '') +
+          'if (uPan > 0.001) normal = bumpNormal(-vViewPosition, normal, pn.h * PK * uPan, faceDirection);',
       )
       .replace(
         '#include <opaque_fragment>',
@@ -621,6 +657,154 @@ function broadleafGeometry(seed: number, lobes: number, cards: number) {
   return geo.build();
 }
 
+// ---- round 5, cliff builder: plants for the cliff faces (placed in createIsland)
+// A cushion shrub for the ledges and the lip: lobes of small leaf cards from the broadleaf atlas's
+// fine half, rooted at the origin and growing along +y (each instance tilts it out of the rock).
+// Lit like the jungle: normals from the lobes and the cushion, darker inside and underneath.
+function cliffShrubGeometry(seed: number, lobes: number, cards: number) {
+  const r = rng(seed);
+  const geo = new PlantGeo();
+  const UP = new THREE.Vector3(0, 1, 0);
+  const X = new THREE.Vector3(1, 0, 0);
+  const C = new THREE.Vector3(0, 0.18, 0);
+  const L: Array<{ c: THREE.Vector3; r: number; ph: number }> = [{ c: new THREE.Vector3(0, 0.42, 0), r: 0.5, ph: r() }];
+  for (let i = 1; i < lobes; i++) {
+    const a = (i / (lobes - 1)) * TAU + r() * 0.9;
+    const rr = 0.36 + r() * 0.22;
+    L.push({ c: new THREE.Vector3(Math.cos(a) * rr, 0.22 + r() * 0.2, Math.sin(a) * rr), r: 0.3 + r() * 0.14, ph: r() });
+  }
+  const col = new THREE.Color();
+  const P = new THREE.Vector3();
+  const N = new THREE.Vector3();
+  const V = new THREE.Vector3();
+  const t1 = new THREE.Vector3();
+  const t2 = new THREE.Vector3();
+  for (const lobe of L) {
+    for (let j = 0; j < cards; j++) {
+      const yk = 1 - ((j + 0.5) / cards) * 1.55;
+      const rk = Math.sqrt(Math.max(0, 1 - yk * yk));
+      const ph = j * 2.39996 + lobe.ph * TAU;
+      const dir = new THREE.Vector3(Math.cos(ph) * rk, yk, Math.sin(ph) * rk);
+      const center = lobe.c.clone().addScaledVector(dir, lobe.r * (0.55 + r() * 0.3));
+      const nrm = dir.clone().add(V.set(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(0.6)).normalize();
+      t1.crossVectors(nrm, Math.abs(nrm.y) < 0.95 ? UP : X).normalize();
+      t2.crossVectors(nrm, t1);
+      const roll = r() * TAU;
+      const a1 = t1.clone().multiplyScalar(Math.cos(roll)).addScaledVector(t2, Math.sin(roll));
+      const a2 = t2.clone().multiplyScalar(Math.cos(roll)).addScaledVector(t1, -Math.sin(roll));
+      const size = lobe.r * (1 + r() * 0.4);
+      const base = geo.count;
+      for (const [cx, cy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        P.copy(center).addScaledVector(a1, (cx * size) / 2).addScaledVector(a2, (cy * size) / 2);
+        N.subVectors(P, lobe.c).normalize().multiplyScalar(0.65).add(V.subVectors(P, C).normalize().multiplyScalar(0.35)).normalize();
+        const inner = Math.min(1, P.distanceTo(lobe.c) / lobe.r);
+        const ao = (0.45 + 0.55 * smooth(-0.05, 0.8, P.y)) * (0.66 + 0.34 * inner);
+        col.setRGB(ao, ao, ao);
+        geo.vert(P, N, 0.504 + ((cx + 1) / 2) * 0.468, 0.01 + ((cy + 1) / 2) * 0.98, col, P.y, lobe.ph, Math.min(1, Math.hypot(P.x, P.z)), cx > 0 || cy > 0 ? 1 : 0.4);
+      }
+      geo.quad(base, base + 1, base + 2, base + 3);
+    }
+  }
+  return geo.build();
+}
+
+// A fern: a rosette of arching fronds from the cliff atlas, rooted at the origin and growing along
+// +y. Each frond is folded along its rachis so its two halves take the light differently, and its
+// normals lean toward the rosette's dome so the fern shades as one plant.
+function fernGeometry(seed: number, fronds: number, SEG: number) {
+  const r = rng(seed);
+  const geo = new PlantGeo();
+  const col = new THREE.Color();
+  const P = new THREE.Vector3();
+  const Q = new THREE.Vector3();
+  const D = new THREE.Vector3();
+  const F = new THREE.Vector3();
+  const N = new THREE.Vector3();
+  const V = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const C = new THREE.Vector3(0, -0.15, 0);
+  for (let f = 0; f < fronds; f++) {
+    const az = f * 2.39996 + r() * 0.6;
+    side.set(-Math.sin(az), 0, Math.cos(az));
+    const rise = 0.45 + r() * 0.7;
+    const droop = 1.0 + r() * 0.9;
+    const len = 0.72 + r() * 0.36;
+    const wid = len * 0.25;
+    const fold = wid * (0.18 + r() * 0.14);
+    const ph = r();
+    const lum = 0.85 + r() * 0.3;
+    P.set(0, 0, 0);
+    const base = geo.count;
+    for (let k = 0; k <= SEG; k++) {
+      const t = k / SEG;
+      const pitch = rise - droop * Math.pow(t, 1.3);
+      D.set(Math.cos(az) * Math.cos(pitch), Math.sin(pitch), Math.sin(az) * Math.cos(pitch));
+      F.crossVectors(side, D).normalize(); // the frond's upper face
+      const w = wid * (0.35 + 0.65 * smooth(0, 0.18, t));
+      for (let e = -1; e <= 1; e++) {
+        Q.copy(P).addScaledVector(side, (e * w) / 2).addScaledVector(F, e === 0 ? fold : 0);
+        N.copy(F).multiplyScalar(0.5).addScaledVector(side, e * 0.22).add(V.subVectors(Q, C).normalize().multiplyScalar(0.5)).normalize();
+        const ao = lum * (0.45 + 0.55 * smooth(0, 0.4, t)) * (e === 0 ? 1 : 0.9);
+        col.setRGB(ao, ao, ao);
+        geo.vert(Q, N, 0.004 + t * 0.99, e === 0 ? 0.75 : e < 0 ? 0.994 : 0.506, col, Q.y, ph, t, t);
+      }
+      P.addScaledVector(D, len / SEG);
+    }
+    for (let k = 0; k < SEG; k++) {
+      const a = base + k * 3;
+      geo.quad(a, a + 3, a + 4, a + 1);
+      geo.quad(a + 1, a + 4, a + 5, a + 2);
+    }
+  }
+  return geo.build();
+}
+
+// A curtain of creepers hanging from a cliff lip at the origin: +y up, +z out of the rock, x along
+// the cliff. Strands follow the face's profile (it flares out toward its foot) a little proud of
+// the rock, each a chain of leafy sprigs from the cliff atlas. Built for a face VINE_D tall whose
+// foot stands VINE_O out from its lip; each instance scales it to its own face.
+const VINE_D = 2;
+const VINE_O = 0.3;
+function vineGeometry(seed: number, strands: number, spread: number, reach: number) {
+  const r = rng(seed);
+  const geo = new PlantGeo();
+  const col = new THREE.Color();
+  const P = new THREE.Vector3();
+  const A1 = new THREE.Vector3();
+  const A2 = new THREE.Vector3();
+  const N = new THREE.Vector3();
+  const V = new THREE.Vector3();
+  for (let s = 0; s < strands; s++) {
+    const x0 = (r() - 0.5) * spread;
+    const len = VINE_D * reach * (0.35 + 0.65 * r());
+    const ph = r();
+    let cell = Math.floor(r() * 4);
+    for (let d = r() * 0.04; d < len; d += 0.05 + r() * 0.03) {
+      const t = d / len;
+      P.set(x0 + Math.sin(d * 4.5 + ph * TAU) * 0.035, -d, 0.03 + VINE_O * Math.pow(Math.min(1, d / VINE_D), 1.613) + r() * 0.02);
+      const size = (0.1 + r() * 0.05) * (1 - 0.3 * t);
+      const yaw = (r() - 0.5) * 1.2;
+      const tilt = 0.2 + r() * 0.4;
+      A1.set(Math.cos(yaw), 0, -Math.sin(yaw));
+      A2.set(Math.sin(yaw) * Math.sin(tilt), -Math.cos(tilt), Math.cos(yaw) * Math.sin(tilt));
+      N.set((r() - 0.5) * 0.7, 0.3, 1).normalize();
+      const ao = (0.6 + 0.4 * smooth(0, 0.3, d)) * (0.78 + 0.22 * r());
+      col.setRGB(ao, ao, ao);
+      const u0 = cell / 4 + 0.006;
+      const u1 = (cell + 1) / 4 - 0.006;
+      const w = Math.min(1, d / 1.2) * 0.7;
+      const base = geo.count;
+      geo.vert(V.copy(P).addScaledVector(A1, -size / 2), N, u0, 0.494, col, 0, ph, w, 0.5);
+      geo.vert(V.copy(P).addScaledVector(A1, size / 2), N, u1, 0.494, col, 0, ph, w, 0.5);
+      geo.vert(V.copy(P).addScaledVector(A1, size / 2).addScaledVector(A2, size), N, u1, 0.006, col, 0, ph, w, 1);
+      geo.vert(V.copy(P).addScaledVector(A1, -size / 2).addScaledVector(A2, size), N, u0, 0.006, col, 0, ph, w, 1);
+      geo.quad(base, base + 1, base + 2, base + 3);
+      cell = (cell + 1 + Math.floor(r() * 3)) % 4;
+    }
+  }
+  return geo.build();
+}
+
 // Palm trunks and their coconuts share one draw.
 function mergeWood(a: THREE.BufferGeometry, b: THREE.BufferGeometry) {
   const out = new THREE.BufferGeometry();
@@ -672,10 +856,10 @@ export function createIsland(
   const tier = quality.tier ?? 'high';
   const Q =
     tier === 'high'
-      ? { grid: 300, ang: 720, puff: 1, lobes: 5, cards: 10, kinds: 4, palms: 1, fronds: 16 }
+      ? { grid: 300, ang: 720, puff: 1, lobes: 5, cards: 10, kinds: 4, palms: 1, fronds: 16, cliff: 1, shrubCards: 9, fernFronds: 9, fernSeg: 6 }
       : tier === 'medium'
-        ? { grid: 220, ang: 560, puff: 0.6, lobes: 4, cards: 9, kinds: 4, palms: 0.7, fronds: 14 }
-        : { grid: 160, ang: 420, puff: 0.35, lobes: 4, cards: 7, kinds: 3, palms: 0.45, fronds: 14 };
+        ? { grid: 220, ang: 560, puff: 0.6, lobes: 4, cards: 9, kinds: 4, palms: 0.7, fronds: 14, cliff: 0.62, shrubCards: 7, fernFronds: 8, fernSeg: 4 }
+        : { grid: 160, ang: 420, puff: 0.35, lobes: 4, cards: 7, kinds: 3, palms: 0.45, fronds: 14, cliff: 0.4, shrubCards: 6, fernFronds: 7, fernSeg: 4 };
   const rand = rng(1776);
 
   // ---- baked maps: R = signed distance to the ₿ shore, G = lagoon depth
@@ -1094,6 +1278,127 @@ export function createIsland(
     viewH.value = r.getDrawingBufferSize(v2tmp).y;
   };
   group.add(mist);
+
+  // ---- round 5, cliff builder: greenery on the cliff faces. Cushions spill over the lip from the
+  // jungle above, shrubs and ferns hold the ledges of the rock's courses (RING_COLOR draws the same
+  // courses), creepers hang from the lip toward the water, and the damp rock beside each waterfall
+  // is the lushest. The splash zone at the foot stays bare. A random stream of its own, so the
+  // jungle, palms and villages grow exactly as before.
+  {
+    const cr = rng(5150);
+    const UPV = new THREE.Vector3(0, 1, 0);
+    const Pa = new THREE.Vector3();
+    const Ts = new THREE.Vector3();
+    const Tt = new THREE.Vector3();
+    const Nf = new THREE.Vector3();
+    // a point on the face; leaves the face's outward normal in Nf
+    const face = (s: number, th: number) => {
+      Ts.fromArray(ringPoint(s + 0.006, th)).sub(Pa.fromArray(ringPoint(s - 0.006, th)));
+      Tt.fromArray(ringPoint(s, th + 0.003)).sub(Pa.fromArray(ringPoint(s, th - 0.003)));
+      Nf.crossVectors(Ts, Tt).normalize();
+      if (Nf.x * Math.cos(th) + Nf.z * Math.sin(th) < 0) Nf.negate();
+      return new THREE.Vector3().fromArray(ringPoint(s, th));
+    };
+    // the face's profile (landProfile): where height h sits below a lip at H
+    const sAt = (h: number, H: number) => 0.84 + 0.28 * Math.pow(Math.min(Math.max((H - h) / (H - 0.1), 0), 1), 1 / 0.62);
+    const course = (h: number, th: number) =>
+      h * 2.6 + 0.3 * Math.sin(th * 5 + 1) + 0.17 * Math.sin(th * 11 + 2.3) + 0.08 * Math.sin(th * 23 + 0.7) + 0.3 * Math.sin(h * 1.7 + th * 3) + 0.2 * Math.sin(h * 4.1 + th * 7 + 0.5) + 0.12 * Math.sin(th * 41 + 1.3) + 0.07 * Math.sin(th * 97 + 0.4);
+    type Spot = { p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3; c: THREE.Color };
+    const shrubs: Spot[] = [];
+    const ferns: Spot[] = [];
+    const vines: Spot[] = [];
+    const U = new THREE.Vector3();
+    const qa = new THREE.Quaternion();
+    const qb = new THREE.Quaternion();
+    // root a plant in the face: its axis between straight up and the face normal, turned at random
+    const rootAt = (list: Spot[], s: number, th: number, outK: number, size: number, lift = 0.3) => {
+      const p = face(s, th).addScaledVector(Nf, lift * size);
+      U.copy(Nf).multiplyScalar(outK).add(UPV).normalize();
+      qa.setFromUnitVectors(UPV, U);
+      qb.setFromAxisAngle(UPV, cr() * TAU);
+      list.push({ p, q: qa.clone().multiply(qb), s: new THREE.Vector3(size, size, size), c: col.clone() });
+    };
+    const leafy = (patch: number) => col.setHSL(0.21 + patch * 0.09 + (cr() - 0.5) * 0.05, 0.46 + cr() * 0.24, 0.36 + cr() * 0.13);
+    const ferny = () => col.setHSL(0.2 + cr() * 0.05, 0.58 + cr() * 0.18, 0.42 + cr() * 0.1);
+    const mb = new THREE.Matrix4();
+    const X = new THREE.Vector3();
+    const Z = new THREE.Vector3();
+    const step = 0.011 / Q.cliff;
+    for (let a = -Math.PI; a < Math.PI; a += step) {
+      const th = a + (cr() - 0.5) * step;
+      if (channel(th) > 0.02) continue;
+      let fd = 9;
+      for (const f of FALLS) fd = Math.min(fd, Math.abs(wrapAngle(th - f)));
+      if (fd < 0.026) continue;
+      const damp = 1 - smooth(0.03, 0.12, fd);
+      const patch = noise2(th * 7 + 3.1, 0.7);
+      const H = ringPoint(0.84, th)[1];
+      // cushions at the lip: a few on the top, most just over the edge
+      for (let k = 0; k < 2; k++) {
+        if (cr() > 0.36 + 0.38 * patch + 0.3 * damp) continue;
+        const drop = cr() * 0.24 - 0.04;
+        leafy(patch);
+        rootAt(shrubs, drop < 0 ? 0.84 + drop : sAt(H - drop, H), th, 1.5, (0.1 + cr() * 0.1) * (1 + 0.3 * damp), 0.25);
+      }
+      // shrubs and ferns on the ledges, down to the splash zone
+      let prev = Math.floor(course(H - 0.15, th));
+      for (let h = H - 0.15; h > 0.5; h -= 0.01) {
+        const k = Math.floor(course(h, th));
+        if (k === prev) continue;
+        prev = k;
+        const bare = noise2(th * 17 + k * 3.3, k * 1.7);
+        if (cr() > (0.15 + 0.5 * patch + 0.45 * damp) * 1.8 * smooth(0.3, 0.62, bare)) continue;
+        const s = sAt(h + 0.012 + (cr() - 0.5) * 0.05, H);
+        if (cr() < 0.3 + 0.45 * damp) {
+          ferny();
+          rootAt(ferns, s, th, 0.9, (0.14 + cr() * 0.12) * (1 + 0.35 * damp), 0.2);
+        } else {
+          leafy(patch);
+          rootAt(shrubs, s, th, 0.9, 0.1 + cr() * 0.09);
+        }
+      }
+      // now and then a plant from a crack between the ledges
+      if (cr() < 0.07 + 0.25 * damp) {
+        const s = sAt(0.55 + cr() * (H - 0.75), H);
+        if (cr() < 0.5) {
+          ferny();
+          rootAt(ferns, s, th, 1.4, 0.12 + cr() * 0.08, 0.2);
+        } else {
+          leafy(patch);
+          rootAt(shrubs, s, th, 1.4, 0.09 + cr() * 0.06);
+        }
+      }
+      // a curtain of creepers from the lip
+      if (cr() < 0.08 + 0.15 * patch + 0.35 * damp) {
+        const lip = face(0.8405, th);
+        Z.set(Nf.x, 0, Nf.z).normalize();
+        X.crossVectors(UPV, Z);
+        const foot = ringPoint(1.12, th);
+        const k = ((H - 0.1) / VINE_D) * (0.9 + 0.2 * cr());
+        const sz = Math.min(Math.max(((Math.hypot(foot[0], foot[2]) - Math.hypot(lip.x, lip.z)) * 1.12) / VINE_O, 0.6 * k), 1.8 * k);
+        if (cr() < 0.1) col.setHSL(0.19 + cr() * 0.03, 0.7, 0.5);
+        else col.setHSL(0.24 + cr() * 0.07, 0.5 + cr() * 0.22, 0.35 + cr() * 0.1);
+        vines.push({ p: lip, q: new THREE.Quaternion().setFromRotationMatrix(mb.makeBasis(X, UPV, Z)), s: new THREE.Vector3(k, k, sz), c: col.clone() });
+      }
+    }
+    // Same options as the jungle's leaves, so every cliff plant runs the jungle's compiled shader.
+    const cliffPM = plantMaterial(plantU, { map: cliffPlantTexture(), cut: true, coverage: tier !== 'low', keepNormals: true, trans: 0.75, roughness: 0.78, env: 0.55 }, 'broadleaf');
+    const plantAll = (list: Spot[], geos: THREE.BufferGeometry[], pm: PlantMaterial) =>
+      geos.forEach((geo, k) => {
+        const mine = list.filter((_, i) => i % geos.length === k);
+        if (!mine.length) return;
+        const mesh = grow(pm, 'tree', geo, mine.length);
+        mesh.name = 'cliff-plants';
+        mine.forEach((sp, i) => {
+          mesh.setMatrixAt(i, m4.compose(sp.p, sp.q, sp.s));
+          mesh.setColorAt(i, sp.c);
+        });
+      });
+    plantAll(shrubs, [0, 1, 2].map((k) => cliffShrubGeometry(610 + k * 13, 3, Q.shrubCards)), leafPM());
+    plantAll(ferns, [0, 1].map((k) => fernGeometry(640 + k * 7, Q.fernFronds, Q.fernSeg)), cliffPM);
+    const curtains: Array<[number, number, number]> = [[3, 0.18, 0.5], [5, 0.3, 0.7], [7, 0.46, 0.75], [4, 0.24, 0.62], [6, 0.38, 0.55]];
+    plantAll(vines, curtains.map(([n, w, d], k) => vineGeometry(660 + k * 11, n, w, d)), cliffPM);
+  }
 
   // ---- lamps: village windows and a lantern path along the cliff tops, lit after dark
   const lampPos: number[] = [];

@@ -1,12 +1,13 @@
 import * as THREE from 'three';
+import { music, TRACK_WINDOWS } from '../../music';
 import { KEYS, ORBIT_HANDOFF, mixSampled, sampleKey, type Sampled, type V3 } from '../timeline';
-import { bakeEnv, clamp01, gradientRoom, lerp, smooth, softbox, type SetLook, type SetQuality } from './kit';
+import { clamp01, lerp, smooth, type SetLook, type SetQuality } from './kit';
 
 // Round 4: the island becomes the world, the world becomes One Love Bitcoin, then back down.
 // The camera pulls up from the island at sunset like Google Earth zooming out, rises through a
 // cloud deck into space with the sun on the Earth's limb, pulls back to the whole globe, which
-// turns into the One Love Bitcoin emblem (the ₿ and the lettering traced from his artwork, ringed
-// by the white-hot fire of the show's intro), then dives back through the clouds onto the island.
+// becomes the One Love Bitcoin logo: round 5 plays the real logo footage from the show's own intro
+// over the Earth's disk (a match dissolve), then dives back through the clouds onto the island.
 //
 // The Earth is ray traced in one full-screen pass (exact sphere at any altitude, single-scattering
 // atmosphere, NASA day and night maps, clouds drawn by a shader into two maps at load), so the
@@ -73,6 +74,7 @@ const sunsetKey = sampleKey(KEYS[5]);
 
 /** The island world's camera and light while the orbit sequence owns it (the rise, the landing). */
 export function orbitIsland(c: number, s: Sampled): Sampled {
+  driveFootage(c); // round 5: the logo footage loads as the film nears it and plays inside its window
   if (c > 4.2 && c <= 5.0) {
     // The storm has cleared: full sunset light (and clock) from before the camera leaves the
     // island until the emblem, so the header's time never runs backwards.
@@ -288,7 +290,7 @@ uniform sampler2D uCloudG; uniform sampler2D uCloudL; uniform sampler2D uCloudR;
 uniform vec3 uPE; uniform vec3 uPN; uniform vec3 uPU;
 uniform vec3 uSeaZ; uniform vec3 uSeaH; uniform vec3 uSeaS; uniform vec3 uSeaG; uniform float uSeaMix;
 uniform float uHero;
-uniform float uLights; uniform float uTime; uniform float uStars; uniform float uLow; uniform float uFlare;
+uniform float uLights; uniform float uTime; uniform float uStars; uniform float uLow; uniform float uHole; uniform float uCloudW; uniform float uBase; uniform float uFlare;
 varying vec2 vNdc;
 
 const float RA = 1.02;
@@ -296,7 +298,7 @@ const float HR = 0.0034;
 const float HM = 0.0009;
 const vec3 BR = vec3(13.5, 31.5, 77.0);
 const float BM = 21.0;
-const float BASE = 2.6;
+#define BASE uBase // round 5: km; 2.6 on the dive, lower on the climb so it rises out over the cumulus
 const float TOPMAX = 6.6;
 const float EXT = 360.0;
 const float EXTR = 3200.0;
@@ -349,6 +351,29 @@ vec2 localKm(vec3 q) { return vec2(dot(q, uPE), dot(q, uPN)) * RKM; }
 float localW(vec3 q, vec2 l) { return (1.0 - smoothstep(EXT * 0.4, EXT * 0.5, max(abs(l.x), abs(l.y)))) * step(0.0, dot(q, uPU)); }
 float regionW(vec3 q, vec2 l) { return (1.0 - smoothstep(EXTR * 0.38, EXTR * 0.5, max(abs(l.x), abs(l.y)))) * step(0.3, dot(q, uPU)); }
 float gTow = 0.5;
+float gFair = 0.0; // round 5: weight of the fair-weather cumulus round the island, set with the cover
+float gFairTop = 0.0; // and the top of that cumulus, km
+// round 5: fair-weather cumulus seen from high on the dive: separate round puffs, one in each jittered cell of
+// two offset grids. .x is 0..1 across a puff (1 at its centre), .y the height of its dome above the base, km.
+float hiPuff() { return smoothstep(22.0, 32.0, uAlt * RKM) * uHole; }
+vec2 puffLayer(vec2 l, float g, float r0, float r1, float pr, float seed) {
+  vec2 id = floor(l / g);
+  vec2 f = l - (id + 0.5) * g;
+  float r = mix(r0, r1, h3(vec3(id, seed + 2.0)));
+  vec2 j = vec2(h3(vec3(id, seed)), h3(vec3(id, seed + 1.0))) - 0.5;
+  float dd = length(f - j * max(g - 2.0 * r - 0.3, 0.0)) / r;
+  dd *= 1.0 + (n3(vec3(l * 2.4, seed)) - 0.5) * 0.3 * (1.0 - smoothstep(60.0, 300.0, uAlt * RKM));
+  float k = max(1.0 - dd * dd, 0.0) * step(h3(vec3(id, seed + 3.0)), pr);
+  return vec2(k, 1.1 * r * sqrt(k));
+}
+vec2 puffs(vec2 l) {
+  float pr = 0.3 + 0.4 * n3(vec3(l * 0.02, 9.0)) + 0.25 * (n3(vec3(l * 0.07, 4.0)) - 0.5);
+  vec2 a = puffLayer(l, 4.5, 0.7, 1.6, pr, 11.0);
+  vec2 b = puffLayer(mat2(0.8, -0.6, 0.6, 0.8) * l + 13.7, 3.1, 0.45, 1.05, pr * 0.85, 23.0);
+  return a.y > b.y ? a : b;
+}
+// distance from p to the segment a-b (round 5: the clear paths of the climb and the dive)
+float segD(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)); }
 // Cloud cover at a direction from the Earth's centre, for the march (no derivatives).
 float coverLod(vec3 q, float near) {
   vec2 ll = llOf(q);
@@ -359,12 +384,38 @@ float coverLod(vec3 q, float near) {
   vec2 lc = textureLod(uCloudL, l / EXT + 0.5, 0.0).rg;
   float c = mix(g, lc.r, w);
   #if DETAIL > 0
-  c += ((n3(vec3(l * 1.4, 0.0)) - 0.5) * 0.3 + (n3(vec3(l * 4.1, 3.0)) - 0.5) * 0.14) * near * smoothstep(0.03, 0.25, c);
+  // round 5: fair-weather cumulus round the island, so the climb and the dive pass real clouds:
+  // rounded cells a few kilometres across with gaps down to the sea, flat bases and domed tops,
+  // a small clear hole over the island and narrow clear paths for the climb and the dive (so the
+  // camera passes between clouds, never through one), merging into a thin band far off.
+  vec3 qb = vec3(l, 0.0);
+  float cell = n3(qb * 0.45) * 0.62 + n3(qb * 1.1 + vec3(5.1, 1.7, 3.0)) * 0.28 + (n3(qb * 2.7 + vec3(2.3, 7.1, 1.0)) - 0.5) * 0.1 * (1.0 - smoothstep(40.0, 200.0, uAlt * RKM)) + 0.05;
+  cell = cell * 0.6 + n3(qb * 0.09 + vec3(3.3, 8.1, 5.0)) * 0.4; // cells gather in clusters ten km or so across
+  float patchy = n3(vec3(l * 0.02, 9.0)); // fields and clearings some tens of km across
+  float dome = smoothstep(0.44 + 0.16 * patchy, 0.7 + 0.12 * patchy, cell);
+  // the climb rises up a tight shaft, so cloud walls pass close by; the dive keeps a wider lane to the island
+  float dS = segD(l, vec2(0.5, 0.87), vec2(1.43, 1.7));
+  dome *= smoothstep(0.0, 0.5, dS - 0.22); // straight below the climb, open water (it mirrors the low sky)
+  // the shaft is a hole in a cloud: its walls stay close round the climb, so sunlit cloud passes by
+  dome = max(dome, smoothstep(0.3, 0.55, dS) * (1.0 - smoothstep(0.8, 1.5, dS)) * smoothstep(0.32, 0.58, cell) * (1.0 - uHole));
+  float lane = mix(1.0, smoothstep(0.0, 0.9, min(length(l) - 0.8, segD(l, vec2(-1.02, 2.66), vec2(-2.08, 5.15)) - 0.7)), uHole);
+  dome *= lane;
+  // from high on the dive the cumulus are separate round puffs with soft edges
+  float hiP = hiPuff();
+  float topP = BASE;
+  if (hiP > 0.001) {
+    vec2 pf = puffs(l);
+    dome = mix(dome, pf.x * lane, hiP);
+    topP = BASE - 0.1 + pf.y;
+  }
+  gFair = 1.0 - smoothstep(0.0, 1.0, (length(l) - 240.0) / 260.0 + (n3(vec3(l * 0.008, 2.0)) - 0.5) * 0.9);
+  gFairTop = mix(mix(BASE + 0.5, BASE - 0.15 + (1.3 + 1.6 * mix(0.5, lc.g, w)) * sqrt(dome), near), topP, hiP);
+  c = mix(c, mix(0.08, dome * 0.7, near), gFair);
   #endif
   gTow = mix(0.5, lc.g, w);
   return c;
 }
-float topOf(float c) { return BASE + 0.3 + (0.6 + 3.4 * gTow) * pow(clamp(c, 0.0, 1.0), 0.7); }
+float topOf(float c) { return mix(BASE + 0.3 + (0.6 + 3.4 * gTow) * pow(clamp(c, 0.0, 1.0), 0.7), gFairTop, gFair); }
 float occAt(vec3 x, float near) {
   float a = (length(x) - 1.0) * RKM;
   if (a < BASE - 0.2 || a > TOPMAX) return 0.0;
@@ -438,8 +489,18 @@ void main() {
     vec3 Hh = normalize(uSun + V);
     vec3 nw = p;
     if (uLow > 0.01) {
-      vec3 w3 = vec3(lk * 2.2, uTime * 0.3);
-      nw = normalize(p + (uPE * (n3(w3) - 0.5) + uPN * (n3(w3 + 7.3) - 0.5)) * 0.18 * uLow);
+      // round 5: swell, chop and ripples, each fading out before it gets too fine for the pixel
+      float fw = max(length(dFdx(lk)) + length(dFdy(lk)), 1e-5);
+      // crests run long across the wind (from the east-north-east), so the noise is stretched along them
+      vec2 ax = vec2(0.8, 0.6), ac = vec2(-0.6, 0.8);
+      vec2 wl = vec2(dot(lk, ax) * 0.6, dot(lk, ac));
+      vec3 w3 = vec3(wl * 2.2, uTime * 0.3);
+      vec2 sl = (ac * (n3(w3) - 0.5) + ax * (n3(w3 + 7.3) - 0.5) * 0.35) * 0.2;
+      w3 = vec3(wl * 9.0 + 17.0, uTime * 0.55);
+      sl += (ac * (n3(w3) - 0.5) + ax * (n3(w3 + 7.3) - 0.5) * 0.35) * 0.3 * (1.0 - smoothstep(0.08, 0.35, fw * 9.0));
+      w3 = vec3(wl * 34.0 + 31.0, uTime * 0.8);
+      sl += (ac * (n3(w3) - 0.5) + ax * (n3(w3 + 7.3) - 0.5) * 0.35) * 0.26 * (1.0 - smoothstep(0.08, 0.35, fw * 34.0));
+      nw = normalize(p + (uPE * sl.x + uPN * sl.y) * uLow);
     }
     float nh = max(dot(nw, Hh), 0.0);
     float a2 = mix(0.03, 0.008, uLow);
@@ -452,15 +513,31 @@ void main() {
     float Fv = 0.02 + 0.98 * pow(1.0 - max(dot(nw, V), 0.0), 5.0);
     col += water * Fv * uSunI * 0.07 * mix(vec3(0.2, 0.26, 0.5), vec3(1.0, 0.46, 0.2), pow(1.0 - abs(dot(rd, p)), 4.0) * (0.5 + 0.5 * max(dot(rd, uSun), 0.0))) * smoothstep(-0.15, 0.12, mu) * shade;
     // low down, the sea takes the island world's sky so the two worlds meet in the dissolves
-    vec3 seaSky = mix(uSeaZ, uSeaH, 0.3 + 0.7 * pow(1.0 - abs(dot(rd, p)), 2.0)) + uSeaG * pow(max(dot(rd, uSun), 0.0), 2.0) * 0.9;
-    col = mix(col, seaSky * (0.55 + 0.45 * shade), water * uSeaMix);
+    // round 5: under the climb the water mirrors mostly the bright low sky, so straight down is no dark zenith blot
+    vec3 seaSky = mix(uSeaZ, uSeaH, min(mix(0.3, 0.7, step(uBase, 1.0)) + 0.7 * pow(1.0 - abs(dot(rd, p)), 2.0), 1.0)) + uSeaG * pow(max(dot(rd, uSun), 0.0), 2.0) * 0.9;
+    // round 5: a facet that mirrors lower sky is brighter, one that mirrors the zenith darker, so the waves read;
+    // the sun glints on them when the view looks into the light
+    float qa = pow(1.0 - abs(dot(rd, p)), 1.5), q0 = pow(1.0 - abs(dot(reflect(d, p), p)), 1.5);
+    seaSky *= clamp(1.0 + 2.4 * (qa - q0), 0.45, 1.7);
+    seaSky += uSeaS * pow(max(dot(rd, uSun), 0.0), 500.0) * 5.0 * smoothstep(-0.02, 0.03, dot(p, uSun));
+    col = mix(col, seaSky * (0.55 + 0.45 * shade) * (1.0 - 0.3 * step(uBase, 1.0) * uLow), water * uSeaMix); // a darker sea under the climb's clouds
+    // round 5: from high on the dive each puff throws its shadow on the sea, away from the low sun, and the
+    // open water between them keeps a warm sheen toward the sun
+    float hiPs = hiPuff() * uCloudW;
+    if (hiPs > 0.001) {
+      vec2 sdir = normalize(vec2(dot(uSun, uPE), dot(uSun, uPN)) + 1e-5);
+      float shd = smoothstep(0.0, 0.45, max(puffs(lk + sdir * 1.3).x, puffs(lk + sdir * 2.6).x * 0.8)) * water;
+      float sheen = smoothstep(-0.1, 0.7, dot(reflect(d, nw), uSun));
+      col += water * mix(uSeaG, vec3(1.0, 0.92, 0.85), 0.4) * 0.1 * sheen * hiPs * (1.0 - shd);
+      col *= 1.0 - 0.6 * shd * hiPs;
+    }
     // the lights come on along the night side
     float nightSide = 1.0 - smoothstep(-0.14, 0.02, mu);
     float lit = max(ngt - 0.03, 0.0) * 2.2;
     float flick = step(h3(vec3(floor(uv * vec2(4096.0, 2048.0)), 3.0)), uLights * 1.25 - 0.15 + nightSide * 0.1);
     vec3 cityCol = vec3(1.0, 0.6, 0.27) * lit * nightSide * flick * (1.0 - 0.75 * smoothstep(0.1, 0.6, cov));
     // clouds as a lit layer from orbit
-    float ca = smoothstep(0.08, 0.8, cov) * 0.94 * (1.0 - uLow);
+    float ca = smoothstep(0.08, 0.8, cov) * 0.94 * (1.0 - uCloudW);
     vec3 Tc = sunTrans(p * (1.0 + 5.0 / RKM));
     float lam = max(dot(nb, uSun), 0.0);
     vec3 cloudCol = vec3(0.92) * uSunI * Tc * (0.1 + 0.9 * lam) / PI + vec3(0.3, 0.42, 0.7) * uSunI * 0.035 * smoothstep(-0.2, 0.3, mu);
@@ -497,7 +574,7 @@ void main() {
   }
 
   // the cloud deck from inside and just above it: a height-field march
-  if (uLow > 0.01) {
+  if (uCloudW > 0.01) {
     float tEnd = hit ? tG : 1e9;
     vec2 it = sph(o, d, 1.0 + TOPMAX / RKM);
     vec2 ib = sph(o, d, 1.0 + (BASE - 0.2) / RKM);
@@ -516,25 +593,38 @@ void main() {
       vec3 sunC = sunTrans(normalize(x0) * (1.0 + (BASE + 2.0) / RKM)) * uSunI / PI;
       vec3 amb = mix(vec3(0.3, 0.38, 0.62) * uSunI * 0.035, (uSeaZ + uSeaH) * 0.55, uSeaMix) + sunC * 0.05;
       float prev = t0;
+      float hiS = smoothstep(30.0, 250.0, uAlt * RKM); // from high up the cloud edges are soft and thin
+      float hiP = hiPuff();
       for (int i = 1; i <= MARCH; i++) {
         float f = (float(i) - 1.0 + jit) / float(MARCH);
         float t = mix(t0, t1, f * f);
         vec3 x = o + d * t;
-        float distKm = t * RKM;
+        float distKm = (t - t0) * RKM + min(t0 * RKM, 12.0); // air distance: from high up only the last few km are thick air
         float near = 1.0 - smoothstep(8.0, 90.0, distKm);
         float a = (length(x) - 1.0) * RKM;
         vec3 q = normalize(x);
         float c = coverLod(q, near);
         float top = topOf(c);
-        float occ = smoothstep(0.0, 0.45, top - a) * smoothstep(0.0, 0.35, a - BASE + 0.2) * smoothstep(0.04, 0.16, c);
+        // round 5: firm tops and a denser body near the camera, so each cloud has a surface
+        float occ = smoothstep(0.0, mix(0.18, 0.45, hiP), top - a) * smoothstep(0.0, 0.3, a - BASE + 0.2) * smoothstep(0.03, mix(0.12, 0.45, max(hiS, hiP)), c);
+        // round 5: close by, a cloud breaks into puffs and wisps with sunlit edges instead of a smooth wall
+        if (near > 0.4 && occ > 0.001 && hiP < 0.5) {
+          vec3 xk = vec3(localKm(q), a);
+          float er = n3(xk * 5.0) * 0.6 + n3(xk * 14.0 + 3.1) * 0.4;
+          occ *= smoothstep(0.25, 0.65, er + occ * 0.35);
+        }
         float dt = (t - prev) * RKM;
         prev = t;
         if (occ > 0.001) {
-          float alpha = 1.0 - exp(-occ * 2.2 * dt);
+          float alpha = 1.0 - exp(-occ * mix(9.0, 2.2, smoothstep(5.0, 70.0, distKm)) * mix(1.0, 0.45, hiS) * mix(1.0, 0.35, hiP) * dt); // puffs: soft, translucent edges
           float hf = clamp((a - BASE) / max(top - BASE, 0.3), 0.0, 1.0);
-          float vis = 1.0 - 0.85 * occAt(x + uSun * (0.9 / RKM), near);
+          float vis = 1.0 - 0.82 * occAt(x + uSun * (0.7 / RKM) + q * (0.08 / RKM), near);
           float fwd = 1.0 + 1.6 * pow(max(dot(d, uSun), 0.0), 8.0);
-          vec3 lc = sunC * (0.1 + 0.9 * vis) * (0.18 + 0.82 * pow(hf, 1.4)) * fwd + amb * (0.4 + 0.6 * hf);
+          // the sunset sky lights the sides that face it, so the deck keeps its shape after sundown
+          vec3 glow = uSeaG * (0.35 + 0.55 * step(BASE, 1.0)) * vis; // the climb's low cumulus catch more of the glow
+          // the shaded sides keep skylight and light scattered through the cloud, as real cumulus do
+          vec3 lc = sunC * (0.05 + 0.95 * vis) * mix(0.3 + 0.7 * hf, 0.1 + 0.9 * hf * hf, hiP) * fwd * 1.1 + (amb * mix(0.5 + 0.5 * hf, 0.35 + 0.65 * hf, hiP) * 1.5 + glow) * (0.7 + 0.3 * vis)
+            + uSeaH * 0.3 * step(BASE, 1.0) * (1.0 - 0.5 * vis); // the climb's shaded cloud keeps a warm fill from the sunset sky
           float haze = 1.0 - exp(-distKm / 110.0);
           lc = mix(lc, ins / max(1.0 - dot(T, vec3(0.333)), 0.25) * 0.6, haze * 0.7);
           acc += tr * alpha * lc;
@@ -543,8 +633,8 @@ void main() {
           if (tr < 0.02) break;
         }
       }
-      col = mix(col, acc / max(1.0 - tr, 1e-3), (1.0 - tr) * uLow);
-      if (tHit > 0.0 && uLow > 0.5) {
+      col = mix(col, acc / max(1.0 - tr, 1e-3), (1.0 - tr) * uCloudW);
+      if (tHit > 0.0 && uCloudW > 0.5) {
         vec4 cp = uViewProj * vec4(o + d * tHit, 1.0);
         depth = clamp(cp.z / cp.w * 0.5 + 0.5, 0.0, 1.0);
       }
@@ -555,99 +645,128 @@ void main() {
 }
 `;
 
-// The heat: white-hot fire hugging the globe's limb, and the ring of fire that bursts outward.
-const FIRE_VERT = /* glsl */ `
-uniform float uLimb; uniform float uExt; uniform float uPush;
-varying vec2 vP;
+// ------------------------------------------------------------------ the One Love Bitcoin footage
+
+// Round 5: the real logo, from the intro of the show's S4 E1 on its YouTube channel. One turn of the
+// spin (225 frames at 30 fps; the 0.6 s the intro hides under a glitch is bridged), enhanced to 2x
+// with Apple's on-device super resolution, then keyed over space here. The file starts where the
+// theme's top falls in the turn, so footage and theme start together and keep the intro's timing.
+const OLB_TURN = 7.5;
+/** The footage frame and its globe (centre and radius), in pixels of the 672 x 580 source crop. */
+const OLB_SRC = { w: 672, h: 580, x: 336, y: 293, r: 215 };
+/** A frame with the ₿ facing front, for stills. */
+const OLB_STILL_T = 5.77;
+/** How much of the footage shows: it dissolves in over the Earth, then out again for the dive. */
+const footageOn = (c: number) => smooth(4.952, 4.99, c) * (1 - smooth(5.068, 5.1, c));
+
+let vid: HTMLVideoElement | null = null;
+let vidFrame = false;
+let vidSmall = false;
+let wasIn = false;
+let playHold = 0;
+const isStill = () => /[?&]shot=/.test(location.search);
+
+/** The video element, created (and fetched) the first time the film nears the orbit. */
+function footage(): HTMLVideoElement {
+  if (vid) return vid;
+  const v = document.createElement('video');
+  v.muted = true;
+  v.defaultMuted = true;
+  v.playsInline = true;
+  v.loop = true;
+  v.preload = 'auto';
+  v.setAttribute('muted', '');
+  v.setAttribute('playsinline', '');
+  const phone = Math.min(window.screen.width, window.screen.height) < 700;
+  const src = vidSmall || phone ? 'video/olb-720.mp4' : 'video/olb-1080.mp4';
+  v.addEventListener('loadeddata', () => (vidFrame = true));
+  if (isStill()) v.addEventListener('loadedmetadata', () => (v.currentTime = OLB_STILL_T), { once: true });
+  // fetched whole into a blob, so seeking (the theme sync, stills) works on any server
+  const use = (u: string) => {
+    v.src = u;
+    v.load();
+  };
+  fetch(src)
+    .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+    .then((b) => use(URL.createObjectURL(b)))
+    .catch(() => use(src));
+  vid = v;
+  if (isStill() || location.search.includes('debug')) (window as unknown as { __olbVid?: HTMLVideoElement }).__olbVid = v;
+  return v;
+}
+
+function driveFootage(c: number) {
+  if (c > 3.9 && c < 5.7) footage();
+  if (!vid || isStill()) return;
+  const [a, , , b] = TRACK_WINDOWS.olb;
+  const inside = c > a && c < b;
+  // from its top each time the film enters the theme's window, so the two start together
+  if (inside && !wasIn && vid.readyState >= 1) vid.currentTime = 0;
+  wasIn = inside;
+  if (!inside) {
+    if (!vid.paused) vid.pause();
+    return;
+  }
+  const now = performance.now();
+  if (vid.paused && now > playHold) {
+    playHold = now + 1500;
+    void vid.play().catch(() => undefined);
+  }
+  // while the theme plays, keep the turn on its beat (read the clock, never write it)
+  const tr = music.get('olb');
+  if (tr && tr.playing() && !vid.seeking && vid.readyState >= 2) {
+    const want = tr.time() % OLB_TURN;
+    let d = vid.currentTime - want;
+    if (d > OLB_TURN / 2) d -= OLB_TURN;
+    if (d < -OLB_TURN / 2) d += OLB_TURN;
+    if (Math.abs(d) > 0.25) vid.currentTime = want;
+  }
+}
+
+/** Stills: resolves once the footage's still frame is decoded (or after a few seconds). */
+export function orbitStillReady(c: number): Promise<void> {
+  if (footageOn(c) <= 0) return Promise.resolve();
+  const v = footage();
+  return new Promise((res) => {
+    const give = window.setTimeout(res, 6000);
+    const check = () => {
+      if (v.readyState >= 2 && !v.seeking && Math.abs(v.currentTime - OLB_STILL_T) < 0.05) {
+        window.clearTimeout(give);
+        window.setTimeout(res, 150); // a frame or two for the texture upload
+      } else window.setTimeout(check, 50);
+    };
+    check();
+  });
+}
+
+// A billboard on the Earth's centre, sized so the footage's globe lies on the Earth's disk.
+const FOOT_VERT = /* glsl */ `
+uniform float uLimb; uniform vec4 uRect;
+varying vec2 vUv; varying vec2 vP;
 void main() {
-  vP = position.xy * uExt;
+  vUv = uv;
+  vP = vec2(mix(uRect.x, uRect.y, uv.x), mix(uRect.z, uRect.w, uv.y));
   vec4 mv = viewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-  float k = (-mv.z - uPush) / -mv.z;
-  mv.z += uPush;
-  mv.xy += position.xy * uExt * uLimb * k;
+  mv.xy += vP * uLimb;
   gl_Position = projectionMatrix * mv;
 }
 `;
-const FIRE_FRAG = /* glsl */ `
-${NOISE3}
-uniform float uTime; uniform float uOn; uniform float uBurst;
-varying vec2 vP;
+// The key: the footage was drawn over black, so its colour is already premultiplied; alpha comes
+// from its brightness, solid over the globe, and the frame's edges feather away to nothing.
+const FOOT_FRAG = /* glsl */ `
+uniform sampler2D uVid; uniform float uOn; uniform float uGain; uniform float uSat;
+varying vec2 vUv; varying vec2 vP;
 void main() {
-  float r = length(vP);
-  vec2 dir = vP / max(r, 1e-4);
-  float x = r - 1.0;
-  float t = uTime;
-  float n1 = fbm3(vec3(dir * 2.3, x * 2.6 - t * 0.5), 4);
-  float n2 = fbm3(vec3(dir * 6.8 + 3.0, x * 8.5 - t * 1.5), 3);
-  float len = 0.025 + 0.15 * pow(n1, 2.2) + 0.04 * n2;
-  float flame = smoothstep(len, 0.0, x) * smoothstep(-0.03, 0.003, x);
-  float fil = 0.9 * pow(1.0 - abs(2.0 * fbm3(vec3(dir * 4.2, x * 5.5 - t * 0.8), 3) - 1.0), 10.0) * smoothstep(0.26, 0.0, x) * smoothstep(-0.02, 0.01, x);
-  float core = exp(-pow((x - 0.002) / 0.007, 2.0));
-  float heat = flame * (0.55 + 0.9 * n2);
-  vec3 c = mix(vec3(1.0, 0.36, 0.06), vec3(1.0, 0.72, 0.3), smoothstep(0.1, 0.5, heat));
-  c = mix(c, vec3(1.0, 0.97, 0.9), smoothstep(0.45, 1.0, heat));
-  vec3 col = c * heat * 5.0 + vec3(1.0, 0.92, 0.75) * (core * 2.0 + fil * 5.0);
-  // the burst: a ring of fire racing outward
-  if (uBurst > 0.0) {
-    float rb = 1.0 + uBurst * 2.6;
-    float wdt = 0.04 + 0.18 * uBurst;
-    float nb = fbm3(vec3(dir * 3.0, uBurst * 4.0 - t * 0.6), 4);
-    float ring = exp(-pow((r - rb + (nb - 0.5) * wdt * 1.6) / wdt, 2.0));
-    float fade = pow(1.0 - uBurst, 1.4) * smoothstep(0.0, 0.05, uBurst);
-    vec3 rc = mix(vec3(1.0, 0.35, 0.05), vec3(1.0, 0.9, 0.7), smoothstep(0.4, 1.0, ring * nb * 1.6));
-    col += rc * ring * (0.6 + 1.2 * nb) * fade * 4.0;
-    col += vec3(1.0, 0.7, 0.4) * smoothstep(rb, 0.0, r) * fade * 0.35 * (1.0 - smoothstep(0.0, 0.5, uBurst));
-  }
-  gl_FragColor = vec4(col * uOn, 1.0);
+  vec3 c = texture2D(uVid, vUv).rgb;
+  float l = max(c.r, max(c.g, c.b));
+  float a = smoothstep(0.002, 0.06, l);
+  a = max(a, 1.0 - smoothstep(0.95, 0.995, length(vP)));
+  vec2 e2 = smoothstep(vec2(0.0), vec2(0.06), vUv) * smoothstep(vec2(1.0), vec2(0.94), vUv);
+  float e = e2.x * e2.y * uOn;
+  vec3 g = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, uSat) * uGain;
+  gl_FragColor = vec4(max(g, 0.0) * e, a * e);
 }
 `;
-
-// ------------------------------------------------------------------ the emblem
-
-interface Outline {
-  o: number[][];
-  h: number[][][];
-}
-function shapes(list: Outline[]) {
-  return list.map((s) => {
-    const sh = new THREE.Shape(s.o.map(([x, y]) => new THREE.Vector2(x, y)));
-    s.h.forEach((h) => sh.holes.push(new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, y)))));
-    return sh;
-  });
-}
-/** The lettering, flat (x = arc length in band radii), wrapped onto the band: face outward. */
-function bendOntoBand(g: THREE.BufferGeometry, depth: number) {
-  const pos = g.getAttribute('position') as THREE.BufferAttribute;
-  const nor = g.getAttribute('normal') as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const f = pos.getX(i);
-    const r = 1 + pos.getZ(i) - depth;
-    const cs = Math.cos(f);
-    const sn = Math.sin(f);
-    pos.setXYZ(i, r * sn, pos.getY(i), r * cs);
-    const nx = nor.getX(i);
-    const nz = nor.getZ(i);
-    nor.setXYZ(i, nx * cs + nz * sn, nor.getY(i), -nx * sn + nz * cs);
-  }
-  pos.needsUpdate = true;
-  nor.needsUpdate = true;
-  g.computeBoundingSphere();
-}
-
-// Proportions measured from his recording (band radius and height, ₿ height, in globe radii).
-const BAND_R = 1.5;
-const BAND_Y = -0.99;
-const BTC_H = 1.95;
-const BTC_R = 1.14;
-const BTC_Y = 0.12;
-/** One turn of the emblem: a dwell facing front, then an eased sweep round the back (as the intro's loop). */
-const TURN_S = 7.5;
-const DWELL = 0.5;
-function turnAngle(f: number) {
-  if (f < DWELL) return 0;
-  const u = (f - DWELL) / (1 - DWELL);
-  return (u * u * u * (u * (u * 6 - 15) + 10)) * Math.PI * 2;
-}
 
 export interface OrbitSet {
   readonly name: string;
@@ -700,6 +819,9 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
     uTime: { value: 0 },
     uStars: { value: 0 },
     uLow: { value: 1 },
+    uHole: { value: 0 }, // round 5: 1 on the dive, which keeps a clear lane to the island
+    uCloudW: { value: 0 }, // round 5: weight of the cloud march (the dive shows it from higher up)
+    uBase: { value: 2.6 }, // round 5: cloud base, km
     uFlare: { value: 1 },
   };
   const textures: THREE.Texture[] = [];
@@ -715,8 +837,8 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
       textures.push(t);
       // Upload now, in idle time, so the first look at the globe never waits on the GPU.
       const up = () => renderer.initTexture(t);
-      if ('requestIdleCallback' in window) window.requestIdleCallback(up, { timeout: 1500 });
-      else window.setTimeout(up, 60);
+      if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(up, { timeout: 1500 });
+      else setTimeout(up, 60);
     });
   load(big ? 'textures/earth-day-4k.jpg' : 'textures/earth-day-2k.jpg', 'uDay', 'x');
   load(big ? 'textures/earth-night-4k.jpg' : 'textures/earth-night-2k.jpg', 'uNight', 'y');
@@ -748,79 +870,35 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
   const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   let cloudsReady = false;
 
-  // ---- the emblem
-  const logo = new THREE.Group();
-  logo.visible = false;
-  scene.add(logo);
-  const btcTurn = new THREE.Group();
-  const bandTurn = new THREE.Group();
-  logo.add(btcTurn, bandTurn);
-  const gold = new THREE.MeshPhysicalMaterial({ color: '#ffad14', metalness: 0.25, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.05, emissive: '#ff8a00', emissiveIntensity: 0.4, envMapIntensity: 1.4 });
-  const goldSide = new THREE.MeshPhysicalMaterial({ color: '#c25a00', metalness: 0.4, roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.15, emissive: '#7a2600', emissiveIntensity: 0.2, envMapIntensity: 1.1 });
-  const chrome = new THREE.MeshPhysicalMaterial({ color: '#ffffff', metalness: 0.35, roughness: 0.18, clearcoat: 0.6, clearcoatRoughness: 0.08, emissive: '#d6dbe4', emissiveIntensity: 0.45, envMapIntensity: 1.6 });
-  const chromeSide = new THREE.MeshPhysicalMaterial({ color: '#3a3f48', metalness: 0.85, roughness: 0.3, emissive: '#15171b', envMapIntensity: 1.2 });
-  const mats = [gold, goldSide, chrome, chromeSide];
-  mats.forEach((m) => (m.transparent = true));
-  const geos: THREE.BufferGeometry[] = [];
-  fetch('textures/olb-outlines.json')
-    .then((r) => r.json())
-    .then((j: { btc: Outline[]; text: Outline[] }) => {
-      const depthB = 0.12;
-      const gb = new THREE.ExtrudeGeometry(shapes(j.btc), { depth: depthB, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.009, bevelSegments: 3, curveSegments: 4 });
-      gb.translate(0, 0, -depthB / 2);
-      gb.scale(BTC_H, BTC_H, BTC_H);
-      const btc = new THREE.Mesh(gb, [gold, goldSide]);
-      btc.position.set(0, BTC_Y, BTC_R);
-      btcTurn.add(btc);
-      const depthT = 0.05;
-      const gt = new THREE.ExtrudeGeometry(shapes(j.text), { depth: depthT, bevelEnabled: true, bevelThickness: 0.005, bevelSize: 0.0035, bevelSegments: 2, curveSegments: 4 });
-      gt.scale(1, 1.25, 1); // the traced lettering's height, rectified
-      bendOntoBand(gt, depthT);
-      const band = new THREE.Mesh(gt, [chrome, chromeSide]);
-      band.scale.setScalar(BAND_R);
-      band.position.y = BAND_Y;
-      bandTurn.add(band);
-      geos.push(gb, gt);
-    })
-    .catch(() => undefined);
-
-  // reflections for the gold and chrome: black space, the blue Earth below, the fire, a key light
-  const env = bakeEnv(renderer, (s) => {
-    s.add(gradientRoom('#0d2c66', '#05070e', '#000000', 1.2));
-    const key = softbox(30, 16, '#fff1dc', 9);
-    key.position.set(-30, 26, 34);
-    key.lookAt(0, 0, 0);
-    const fill = softbox(40, 10, '#9fc4ff', 2.2);
-    fill.position.set(36, -6, 20);
-    fill.lookAt(0, 0, 0);
-    const fire = softbox(60, 6, '#ff7a1a', 4);
-    fire.position.set(0, 34, -20);
-    fire.lookAt(0, 0, 0);
-    const rim = softbox(8, 50, '#ffd9a8', 5);
-    rim.position.set(40, 10, -26);
-    rim.lookAt(0, 0, 0);
-    s.add(key, fill, fire, rim);
+  // ---- the logo footage (round 5): a video texture on a billboard over the Earth, made on first use
+  const fU = {
+    uVid: { value: blank as THREE.Texture },
+    uOn: { value: 0 },
+    uGain: { value: 1.12 },
+    uSat: { value: 1.22 },
+    uLimb: { value: 1 },
+    uRect: { value: new THREE.Vector4(-OLB_SRC.x / OLB_SRC.r, (OLB_SRC.w - OLB_SRC.x) / OLB_SRC.r, -(OLB_SRC.h - OLB_SRC.y) / OLB_SRC.r, OLB_SRC.y / OLB_SRC.r) },
+  };
+  const footMat = new THREE.ShaderMaterial({
+    uniforms: fU,
+    vertexShader: FOOT_VERT,
+    fragmentShader: FOOT_FRAG,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
   });
-  scene.environment = env;
-  const sunLight = new THREE.DirectionalLight('#fff0dc', 1.6);
-  scene.add(sunLight, sunLight.target);
-  const camFill = new THREE.DirectionalLight('#cfe0ff', 1.15);
-  camFill.position.set(-0.6, 0.5, 1);
-  camera.add(camFill);
-  camera.add(camFill.target);
-  camFill.target.position.set(0, 0, -1);
-  const fireLight = new THREE.PointLight('#ff8a2a', 0, 6, 1.5);
-  scene.add(fireLight);
-
-  const fireU = { uTime: { value: 0 }, uOn: { value: 0 }, uBurst: { value: 0 }, uLimb: { value: 1 }, uExt: { value: 1.6 }, uPush: { value: 0.3 } };
-  const fire = new THREE.Mesh(
-    new THREE.PlaneGeometry(2, 2),
-    new THREE.ShaderMaterial({ uniforms: fireU, vertexShader: FIRE_VERT, fragmentShader: FIRE_FRAG, transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending }),
-  );
-  fire.frustumCulled = false;
-  fire.renderOrder = 10;
-  fire.visible = false;
-  scene.add(fire);
+  const foot = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), footMat);
+  foot.frustumCulled = false;
+  foot.renderOrder = 20;
+  foot.visible = false;
+  scene.add(foot);
+  let vtex: THREE.VideoTexture | null = null;
+  vidSmall = tier === 'low';
 
   // ---- per-frame state
   const pos = v3();
@@ -831,9 +909,6 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
   const tmp = v3();
   const m4 = new THREE.Matrix4();
   const toCam = v3();
-  let idleT = 0;
-  let idleOn = false;
-  let lastC = 0;
 
   function placeCamera(c: number, aspect: number) {
     const g = sampleGeo(c);
@@ -863,11 +938,11 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
       fov = Math.min(2 * Math.atan(Math.tan((hf * keep) / 2) / aspect), 82 * DEG);
       if (aspect >= 1) fov = Math.max(vf, fov);
     }
-    // phones: the emblem and its lettering fit the width, the globe a little over a third of it
+    // phones: the logo and its lettering fit the width, the globe a little over half of it
     const hero = aspect < 1 ? smooth(4.9, 4.97, c) * (1 - smooth(5.1, 5.2, c)) : 0;
     if (hero > 0) {
       const d = 1 + g.alt / RKM;
-      const fit = 2 * Math.atan(1 / Math.sqrt(d * d - 1) / 0.44 / aspect);
+      const fit = 2 * Math.atan(1 / Math.sqrt(d * d - 1) / 0.6 / aspect);
       fov = lerp(fov, Math.min(fit, 84 * DEG), hero);
     }
     camera.fov = fov / DEG;
@@ -906,7 +981,9 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
     },
     update(c: number, time: number, dt: number, aspect: number, s: Sampled): OrbitLook {
       const g = placeCamera(c, aspect);
-      sunDir(lerp(sunElAt(c), s.sunEl, smooth(5.22, 5.44, c)), sun);
+      // round 5: the sun lingers a few degrees up through the dive, so the sea and the clouds stay lit by the
+      // sunset, and reaches the island world's dusk by the end of the hand-off
+      sunDir(lerp(lerp(sunElAt(c), 4.5, smooth(5.2, 5.3, c)), s.sunEl, smooth(5.38, 5.5, c)), sun);
       U.uCam.value.copy(camera.position);
       U.uAlt.value = g.alt / RKM;
       U.uProjInv.value.copy(camera.projectionMatrixInverse);
@@ -915,6 +992,9 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
       U.uSun.value.copy(sun);
       U.uTime.value = time;
       U.uLow.value = 1 - smooth(18, 50, g.alt);
+      U.uHole.value = c > 5 ? 1 : 0; // the climb rises among the clouds, the dive comes down a clear lane
+      U.uCloudW.value = Math.max(U.uLow.value, smooth(5.26, 5.33, c)); // the dive drops into sunlit cumulus from a few hundred km
+      U.uBase.value = c < 5 ? 0.7 : 2.6; // the climb rises out over low cumulus; the dive comes down through higher ones
       U.uSeaZ.value.fromArray(s.zenith);
       U.uSeaH.value.fromArray(s.horizon);
       U.uSeaS.value.fromArray(s.sunColor);
@@ -925,64 +1005,29 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
       U.uLights.value = smooth(4.74, 4.84, c) * (1 - smooth(5.34, 5.42, c) * 0.3);
       U.uFlare.value = 1 - smooth(4.9, 4.98, c) * 0.85;
 
-      // ---- the emblem: it sweeps in round the globe, holds, then bursts into a ring of fire
-      const form = smooth(4.915, 4.995, c);
-      const leave = smooth(5.07, 5.115, c);
-      const fireOn = smooth(4.9, 4.97, c) * (1 - smooth(5.1, 5.16, c));
-      const burst = clamp01((c - 5.07) / 0.1);
-      const show = form > 0.001 && leave < 0.999;
-      logo.visible = show;
-      fire.visible = fireOn > 0.001 || (burst > 0 && burst < 1);
-      // keep turning while he rests on the emblem; finish a turn already started
-      const atHero = Math.abs(c - 5.0) < 0.035;
-      if (dt > 0 && (atHero || idleOn)) {
-        idleT += dt;
-        idleOn = (idleT / TURN_S) % 1 >= DWELL || atHero;
-        if (!atHero && (idleT / TURN_S) % 1 < DWELL) idleT = Math.floor(idleT / TURN_S) * TURN_S;
+      // ---- the logo footage: on the Earth's disk, dissolving in and out over the photoreal globe
+      if (vid && !vtex) {
+        vtex = new THREE.VideoTexture(vid);
+        vtex.colorSpace = THREE.SRGBColorSpace;
+        vtex.minFilter = THREE.LinearFilter;
+        vtex.magFilter = THREE.LinearFilter;
+        vtex.generateMipmaps = false;
+        fU.uVid.value = vtex;
       }
-      if (Math.abs(c - lastC) > 0.2) idleT = 0;
-      lastC = c;
-      const idle = turnAngle((idleT / TURN_S) % 1);
-      const sweep = (1 - form) * (1 - form) * Math.PI * 1.15;
-      const dbg = (window as unknown as { __orbitTurn?: [number, number] }).__orbitTurn;
-      btcTurn.rotation.y = dbg ? dbg[0] : -sweep + idle;
-      bandTurn.rotation.y = dbg ? dbg[1] : sweep - idle;
-      // the emblem faces the camera's side of the globe, on the Earth's own axis
-      const heroLon = -107 * DEG;
-      logo.rotation.set(0, heroLon, 0);
-      const grow = 0.82 + 0.18 * form + leave * 0.35;
-      logo.scale.setScalar(grow);
-      btcTurn.scale.setScalar(Math.max(0.0001, 0.7 + 0.3 * form));
-      // it burns off white-hot as the ring of fire goes out
-      const fade = 1 - smooth(0.2, 0.75, leave);
-      // fading glyphs must not hide the ring of fire behind them
-      mats.forEach((m) => {
-        m.opacity = fade;
-        m.depthWrite = fade > 0.95;
-      });
-      logo.visible = show && fade > 0.02;
-      gold.emissive.setRGB(1, lerp(0.54, 0.85, leave), lerp(0, 0.6, leave));
-      gold.emissiveIntensity = 0.4 + 3 * leave;
-      chrome.emissiveIntensity = 0.45 + 2.5 * leave;
-
+      if (vtex && isStill() && vid && vid.readyState >= 2) vtex.needsUpdate = true;
+      const fOn = footageOn(c);
+      const on = fOn * (vidFrame ? 1 : 0);
+      foot.visible = fOn > 0.001;
+      fU.uOn.value = on;
       const dist = camera.position.length();
-      fireU.uLimb.value = 1 / Math.sqrt(Math.max(1e-4, 1 - 1 / (dist * dist)));
-      fireU.uPush.value = 0.3;
-      fireU.uOn.value = fireOn;
-      fireU.uBurst.value = burst > 0 && burst < 1 ? burst : 0;
-      fireU.uExt.value = burst > 0 && burst < 1 ? 4.2 : 1.6;
-      fireU.uTime.value = time;
-      fireLight.intensity = 6 * fireOn;
-      fireLight.position.copy(camera.position).normalize().multiplyScalar(1.3).add(tmp.set(0, 0.9, 0));
-      sunLight.position.copy(sun).multiplyScalar(10);
-      sunLight.target.position.set(0, 0, 0);
+      fU.uLimb.value = 1 / Math.sqrt(Math.max(1e-4, 1 - 1 / (dist * dist)));
 
       // ---- grade
       const space = smooth(60, 1500, g.alt);
       return {
         // the dive crosses the Caribbean at dusk: lift it so the sea and the sunset clouds read
-        exposure: lerp(0.86, 1.02, space) * (1 + 0.5 * burst * (1 - burst)) * (1 + 0.7 * smooth(5.13, 5.2, c) * (1 - smooth(5.36, 5.44, c))),
-        bloom: lerp(0.9, 1.15, space) + fireOn * 0.25,
+        exposure: lerp(0.86, 1.02, space) * (1 + 0.7 * smooth(5.13, 5.2, c) * (1 - smooth(5.36, 5.44, c))),
+        bloom: lerp(lerp(0.9, 1.15, space), 0.28, on),
         sat: 1.12 + 0.3 * U.uHero.value,
         grain: 0.04,
         focus: 10,
@@ -999,13 +1044,12 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
     dispose() {
       [cloudG, cloudL, cloudR].forEach((t) => t.dispose());
       textures.forEach((t) => t.dispose());
-      geos.forEach((gg) => gg.dispose());
-      mats.forEach((m) => m.dispose());
-      env.dispose();
       planet.geometry.dispose();
       (planet.material as THREE.Material).dispose();
-      fire.geometry.dispose();
-      (fire.material as THREE.Material).dispose();
+      foot.geometry.dispose();
+      footMat.dispose();
+      vtex?.dispose();
+      vid?.pause();
       cloudQuad.geometry.dispose();
       (cloudQuad.material as THREE.Material).dispose();
       blank.dispose();

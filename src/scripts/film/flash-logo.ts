@@ -222,7 +222,7 @@ export function createFlashLogo() {
         float sweep = exp(-pow((vLP.x + vLP.y * 0.4 - uSweep) * 2.4, 2.0));
         float charge = exp(-pow((r - uCharge) * 2.6, 2.0));
         float strike = uStrike * exp(-r * 0.5);
-        totalEmissiveRadiance += (vec3(0.95 + 0.45 * lift) * (1.0 - foot * 0.3) * mix(1.12, 0.86, body) * (1.0 - under * 0.45) + edge * mix(vec3(0.95, 0.98, 1.0), mint, foot) * 0.4 * (1.0 - under * 0.5)
+        totalEmissiveRadiance += (vec3(1.22 + 0.45 * lift) * (1.0 - foot * 0.3) * mix(1.14, 0.94, body) * (1.0 - under * 0.35) + edge * mix(vec3(0.95, 0.98, 1.0), mint, foot) * 0.4 * (1.0 - under * 0.5)
           + rim * 0.25 + vec3(1.0) * (key * 7.0 + sheen * 0.3) + mint * (kick * 1.8 + foot * 0.85)
           + vec3(1.0) * sweep * (0.1 + edge) * 0.6 + vec3(0.78, 1.0, 0.9) * (charge * 1.3 + strike * 0.7)) * uGlow;`,
       );

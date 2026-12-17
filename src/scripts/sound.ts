@@ -8,6 +8,13 @@
 //   { name: 'strike' }            thunder
 //   { name: 'pan', midi, vel }    one steelpan note (vel 0 to 1)
 // While pan cues are arriving, the built-in motif stays quiet.
+//
+// Two recorded tracks join the beds in round 5 (music.ts holds their film windows): One Love
+// Bitcoin's intro theme under the logo footage, played from its start each time the film
+// arrives, and a steel pan calypso in the panyard, looped, which takes over from the motif.
+// Each loads only when the film nears its window, and the beds duck under it.
+
+import { music, TRACK_WINDOWS } from './music';
 
 export interface Sound {
   setOn(on: boolean): void;
@@ -26,6 +33,24 @@ const MOTIF: Array<[number, number, number]> = [
   [22, 76, 0.7], [22, 55, 0.34], [24, 79, 0.56], [24, 60, 0.38], [27, 74, 0.55], [30, 72, 0.78], [30, 48, 0.44],
 ];
 const CHIMES = [84, 86, 88, 91, 93, 96];
+
+interface TrackSpec {
+  name: keyof typeof TRACK_WINDOWS;
+  src: string;
+  gain: number;
+  /** Looped from a decoded buffer (carries on where it left off), or played once from its top
+   *  on each arrival. */
+  loop: boolean;
+  /** Exact loop length in seconds, when the file is a cut loop. */
+  loopLength?: number;
+}
+const TRACKS: TrackSpec[] = [
+  { name: 'olb', src: 'audio/olb-theme.m4a', gain: 0.9, loop: false },
+  // "Island Meet and Greet", Kevin MacLeod (incompetech.com), CC BY 4.0: a 16-bar cut.
+  { name: 'calypso', src: 'audio/calypso.m4a', gain: 0.8, loop: true, loopLength: 1693372 / 44100 },
+];
+/** How far ahead of a window (in film position) its track starts loading. */
+const TRACK_LOAD_AHEAD = 1.2;
 
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -265,6 +290,121 @@ export function createSound(ctx: AudioContext, getC: () => number): Sound {
     [drone, (c) => span(c, 8.65, 9.35)],
     [chimes, (c) => span(c, 9.65, 10.35)],
   ];
+  // ---- recorded tracks, each decoded once and played through its own gain into the master
+  // bus. Decoded buffers need no streaming support from the server and loop without a seam.
+  // A loop carries on where it left off; a one-shot plays from its top on each arrival.
+  type Player = { spec: TrackSpec; weight(): number; update(c: number, now: number): void; stop(): void };
+  /** 0 outside a window, 1 inside it, easing over its two edges. */
+  const windowAt = (w: readonly number[], c: number) =>
+    c <= w[0] || c >= w[3] ? 0 : c < w[1] ? (c - w[0]) / (w[1] - w[0]) : c > w[2] ? (w[3] - c) / (w[3] - w[2]) : 1;
+  const heard = () => ctx.currentTime - ((ctx as AudioContext & { outputLatency?: number }).outputLatency || ctx.baseLatency || 0);
+
+  function bufferPlayer(spec: TrackSpec): Player {
+    const win = TRACK_WINDOWS[spec.name];
+    const level = gain(0);
+    level.connect(master);
+    let buf: AudioBuffer | null = null;
+    let loading = false;
+    let src: AudioBufferSourceNode | null = null;
+    let head = 0; // seconds of encoder priming skipped at the start
+    let len = 1; // playable length in seconds (one turn, for a loop)
+    let t0 = 0; // context time at position 0
+    let pos = 0; // position kept while stopped
+    let done = false; // a one-shot that reached its end inside the window
+    let weight = 0;
+    let stopTimer = 0;
+    const position = () => {
+      if (!src) return pos;
+      const p = heard() - t0;
+      return spec.loop ? ((p % len) + len) % len : Math.min(Math.max(p, 0), len);
+    };
+    const load = () => {
+      if (loading) return;
+      loading = true;
+      fetch(spec.src)
+        .then((r) => r.arrayBuffer())
+        .then((b) => ctx.decodeAudioData(b))
+        .then((b) => {
+          // Some decoders keep the AAC encoder's priming: up to 50 ms of digital silence.
+          const d = b.getChannelData(0);
+          const lim = Math.min(d.length, Math.round(b.sampleRate * 0.05));
+          let k = 0;
+          while (k < lim && Math.abs(d[k]) < 1e-5) k++;
+          head = k < lim ? k / b.sampleRate : 0;
+          len = Math.min(spec.loopLength ?? b.duration, b.duration - head);
+          buf = b;
+          music.set(spec.name, { time: position, playing: () => !!src && weight > 0.02 });
+        })
+        .catch(() => {
+          loading = false;
+        });
+    };
+    const halt = () => {
+      if (!src) return;
+      pos = spec.loop ? position() : 0;
+      src.onended = null;
+      src.stop();
+      src.disconnect();
+      src = null;
+    };
+    return {
+      spec,
+      weight: () => weight,
+      update(c, now) {
+        weight = on ? windowAt(win, c) : 0;
+        if (c > win[0] - TRACK_LOAD_AHEAD && c < win[3] + TRACK_LOAD_AHEAD) load();
+        if (!buf) return;
+        level.gain.setTargetAtTime(weight * spec.gain, now, 0.25);
+        if (weight > 0) {
+          clearTimeout(stopTimer);
+          stopTimer = 0;
+          if (!src && !done) {
+            const s = ctx.createBufferSource();
+            s.buffer = buf;
+            s.loop = spec.loop;
+            if (spec.loop) {
+              s.loopStart = head;
+              s.loopEnd = head + len;
+              s.start(now, head + pos);
+            } else {
+              s.start(now, head + pos, len - pos);
+              s.onended = () => {
+                if (src !== s) return;
+                s.disconnect();
+                src = null;
+                pos = 0;
+                done = true;
+              };
+            }
+            s.connect(level);
+            src = s;
+            t0 = now - pos;
+          }
+        } else {
+          done = false;
+          if (src && !stopTimer) {
+            stopTimer = window.setTimeout(() => {
+              stopTimer = 0;
+              if (weight === 0) halt();
+            }, 1200);
+          }
+        }
+      },
+      stop() {
+        weight = 0;
+        done = false;
+        clearTimeout(stopTimer);
+        stopTimer = 0;
+        halt();
+        if (!spec.loop) pos = 0;
+      },
+    };
+  }
+
+  const players = TRACKS.map(bufferPlayer);
+  const trackLevel = () => players.reduce((m, p) => Math.max(m, p.weight()), 0);
+  const calypsoOn = () => (players.find((p) => p.spec.name === 'calypso')?.weight() ?? 0) > 0.02;
+
   let lastCue = -99;
   let loopStart = -1;
   let nextEvent = 0;
@@ -292,8 +432,10 @@ export function createSound(ctx: AudioContext, getC: () => number): Sound {
   function tick() {
     const c = getC();
     const now = ctx.currentTime;
-    for (const [node, weight] of beds) node.gain.setTargetAtTime(weight(c), now, 0.33);
-    if (span(c, 6.65, 7.35) > 0.02 && now - lastCue > CUE_QUIET) scheduleMotif(now);
+    for (const p of players) p.update(c, now);
+    const duck = 1 - 0.7 * trackLevel();
+    for (const [node, weight] of beds) node.gain.setTargetAtTime(weight(c) * duck, now, 0.33);
+    if (!calypsoOn() && span(c, 6.65, 7.35) > 0.02 && now - lastCue > CUE_QUIET) scheduleMotif(now);
     else loopStart = -1;
     if (span(c, 9.65, 10.35) > 0.05 && now >= nextChime) {
       chime(now + 0.05);
@@ -310,7 +452,7 @@ export function createSound(ctx: AudioContext, getC: () => number): Sound {
     const d = (e as CustomEvent<{ name?: string; midi?: number; vel?: number }>).detail;
     if (!d) return;
     if (d.name === 'strike') thunder();
-    else if (d.name === 'pan' && typeof d.midi === 'number' && Number.isFinite(d.midi)) {
+    else if (d.name === 'pan' && !calypsoOn() && typeof d.midi === 'number' && Number.isFinite(d.midi)) {
       lastCue = ctx.currentTime;
       const vel = typeof d.vel === 'number' && Number.isFinite(d.vel) ? d.vel : 0.7;
       pan(clamp(d.midi, 36, 108), clamp(vel, 0, 1), ctx.currentTime + 0.01, cues);
@@ -343,7 +485,10 @@ export function createSound(ctx: AudioContext, getC: () => number): Sound {
         timer = window.setInterval(tick, 100);
       } else {
         master.gain.linearRampToValueAtTime(0, now + 0.5);
-        sleepTimer = window.setTimeout(() => void ctx.suspend(), 700);
+        sleepTimer = window.setTimeout(() => {
+          for (const p of players) p.stop();
+          void ctx.suspend();
+        }, 700);
       }
     },
   };

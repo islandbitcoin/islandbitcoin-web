@@ -88,3 +88,14 @@ and API paths to the lightning server. See DEPLOYMENT.md.
 - `film/sets/solar.ts`: wind turbines among the palms; the opening shot carries the panyard's ring of light into a 22 degree halo round the sun. `film/sets/undersea.ts`: a humpback passes over the cables.
 - `scripts/subscribe.ts` and `functions/[[path]].js`: the inline subscribe form posts to `POST /subscribe`, which adds the address with the beehiiv API (secrets `BEEHIIV_API_KEY`, `BEEHIIV_PUBLICATION_ID`).
 - `scripts/nav.ts`: scene travel takes 2.2 s for one scene, up to 4.8 s for a long jump.
+
+## Round 5 additions
+
+- **Travel** (`nav.ts`): trips run in film position at an even cruise (`cruise()`: a smooth speed-up over 22% of the trip, an even pace, a smooth slow-down), so a transition anywhere in a trip plays at about 1.3 times the average speed. `WEIGHT[k]` lengthens the trip into scene k where a lot happens; `HOLD[k]` lengthens play's pause on One Love and the panyard.
+- **Music** (`music.ts`, `sound.ts`): `TRACK_WINDOWS` holds the film windows of two recorded tracks. Both are decoded once and played from buffers, so they need no streaming support from the server: the One Love theme (`public/audio/olb-theme.m4a`, from the show's S4 E1 intro) plays from its top on each arrival; the panyard calypso (`public/audio/calypso.m4a`, "Island Meet and Greet" by Kevin MacLeod, CC BY 4.0, credited in the footer) loops without a seam and carries on where it left off. Both load only with sound on and near their window; the beds duck under them. `music.get(name)` gives the film a track's clock.
+- **One Love footage** (`sets/orbit.ts`): the show's real logo spin (`public/video/olb-1080.mp4` and `olb-720.mp4`, upscaled 2x with Apple's low-latency super resolution) on a VideoTexture, keyed over the stars and matched to the Earth's disk; it dissolves in at c 4.952 to 4.99 and out at 5.068 to 5.1, restarts on entering the theme's window and loops a 7.5 s turn. Stills wait for their frame (`orbitStillReady`). The cloud deck is rounded cumulus.
+- **Panyard players** (`sets/panfolk.ts`): twelve procedural players on skinned 17-bone rigs; every pose is a function of the beat, so scrubbing never pops. The beat clock follows the calypso while it plays and runs at 100 BPM otherwise.
+- **Cliffs** (`island.ts`, `kit.ts`): shrubs, fern clumps and creeper curtains on the cliff faces using the trees' shader; rock strata, moss on ledges and wet rock at the waterline.
+- **Fish** (`sets/undersea.ts`): about 320 silver jacks with a vertex-shader swim; every fish's motion is a smooth function of film position, time and the whale's pose; the school parts around the whale.
+- **Roots** (`sets/roots.ts`): the pull-back surfaces among the boats around c 9.66; roots have hot cores, bloom and two-way pulses.
+- **Depth of field** (`post.ts`): interleaved gradient noise for the gather's start angles plus a five-tap tent in the resolve pass.

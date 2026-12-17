@@ -117,8 +117,8 @@ vec3 waterFog(vec3 col, vec3 p) {
   return mix(col, waterTint(normalize(p - cameraPosition)), 1.0 - exp(-L * uWaterDens));
 }`;
 
-// The network: lit once the front has passed; pulses outward (gold) and inward (paler), and a bright
-// head racing at the front while it spreads.
+// The network: lit once the front has passed; pulses outward (gold) and inward (paler), each a hot head
+// with a fading tail behind it, and a bright head racing at the front while it spreads.
 const NET = /* glsl */ `
 uniform float uFront;
 uniform float uLead;
@@ -127,12 +127,18 @@ float band(float d, float period, float width) {
   float s = (fract(d / period) - 0.5) * period;
   return exp(-s * s / (width * width));
 }
+// s grows in the direction of travel: the head sits at s = 0 and its tail trails behind it (s < 0).
+float comet(float s, float period, float head, float tail) {
+  float x = (fract(s / period) - 0.5) * period;
+  float t = x < 0.0 ? exp(x / tail) * smoothstep(-0.5 * period, tail - 0.5 * period, x) : 0.0;
+  return exp(-x * x / (head * head)) + 0.42 * t;
+}
 vec3 netGlow(float dist, out float lit) {
   lit = clamp((uFront - dist) / 5.0, 0.0, 1.0);
-  float outB = band(dist - uTime * 9.0, 26.0, 1.4);
-  float inB = band(dist + uTime * 6.5, 37.0, 1.1);
+  float outP = comet(dist - uTime * 9.0, 26.0, 1.5, 6.5);
+  float inP = comet(-dist - uTime * 6.5, 37.0, 1.2, 5.0);
   float lead = exp(-pow((dist - uFront) / 2.6, 2.0)) * uLead;
-  return vec3(1.0, 0.5, 0.14) * (lit * (0.3 + outB * 3.2) + lead * 7.0) + vec3(1.0, 0.72, 0.4) * lit * inB * 1.8;
+  return vec3(1.0, 0.5, 0.14) * (lit * (0.4 + outP * 3.2) + lead * 5.5) + vec3(1.0, 0.76, 0.46) * lit * inP * 2.2;
 }`;
 
 const ISLE_GLSL = /* glsl */ `
@@ -802,14 +808,16 @@ export function createRoots(renderer: THREE.WebGLRenderer, quality: SetQuality):
   };
   const zFor = (r: number) => -0.35 * r;
 
-  // landfall: the cable ends in the sand at the foot of the reef
+  // landfall: the cable ends in the sand at the foot of the reef; the root runs under the sea floor to the
+  // cut, then climbs the beach in plain view of the section, so the slope reads as the island's own flank
   const LF = new THREE.Vector3(86, landH(86, CABLE_Z), CABLE_Z);
   const main = addBranch({
     pts: [
       new THREE.Vector3(LF.x, LF.y - 0.5, CABLE_Z),
-      new THREE.Vector3(80, landH(80, -15.5) - 1.6, -15.5),
-      new THREE.Vector3(72, landH(72, -10) - 2.2, -10),
-      new THREE.Vector3(65, landH(65, -4.5) - 2.4, -4.5),
+      new THREE.Vector3(85, landH(85, -12) - 1.2, -12),
+      new THREE.Vector3(82.5, landH(82.5, -2.5) - 1.3, -2.5),
+      new THREE.Vector3(79, landH(79, 0) - 1.3, zFor(0.3)),
+      new THREE.Vector3(69, landH(69, 0) - 1.9, zFor(0.3)),
       new THREE.Vector3(TX0, landH(TX0, 0) - 2.6, TRUNK_Z),
     ],
     r0: 0.26,
@@ -913,11 +921,13 @@ export function createRoots(renderer: THREE.WebGLRenderer, quality: SetQuality):
   });
   // fine side roots on everything that runs along the face
   [...branches].forEach((b, bi) => {
-    if (!b.face || b.r0 < 0.09) return;
+    if ((!b.face && b !== main) || b.r0 < 0.09) return;
     const count = Math.floor(b.len! / 2.4);
     for (let k = 0; k < count; k++) {
       const u = (k + 0.5 + (hash(bi, k) - 0.5) * 0.6) / count;
       const o = b.curve!.getPointAt(u);
+      // the main root's run under the sea floor is out of sight; only its climb up the face grows them
+      if (o.z < -0.8) continue;
       const a = hash(k, bi + 7) * Math.PI * 2;
       const L = 1.1 + hash(bi + 3, k) * 2.2;
       const p1 = new THREE.Vector3(o.x + Math.cos(a) * L * 0.5, o.y + Math.sin(a) * L * 0.5 - 0.2, zFor(0.035));
@@ -985,7 +995,16 @@ export function createRoots(renderer: THREE.WebGLRenderer, quality: SetQuality):
       rough: kind === 'root' ? 'roughnessFactor = mix(0.88, 0.58, rLit);' : 'roughnessFactor = 0.32;',
       normal: kind === 'root' ? 'normal = bumpNormal(-vViewPosition, normal, fib * 0.006, faceDirection);' : undefined,
       metal: kind === 'root' ? 'metalnessFactor = mix(0.0, 0.12, rLit);' : 'metalnessFactor = 0.8;',
-      emissive: 'totalEmissiveRadiance += rGlow;',
+      // Light gathers in the thick of each root: a hot core along its middle, cooler toward the rim,
+      // bright enough to bloom; the pulses run through the core.
+      emissive:
+        kind === 'root'
+          ? /* glsl */ `
+        float rCore = pow(abs(dot(normalize(normal), normalize(vViewPosition))), 6.0);
+        vec3 rE = rGlow * vec3(1.0, 0.84, 0.6) * (0.75 + 2.4 * rCore) + vec3(1.0, 0.6, 0.22) * rLit * rCore * 0.3;
+        // the racing head and the pulses stay molten gold in close-up rather than burning white
+        totalEmissiveRadiance += rE / (1.0 + 0.07 * rE.r);`
+          : 'totalEmissiveRadiance += rGlow;',
       opaque: 'outgoingLight = waterFog(outgoingLight, vW);',
     });
   const roots = new THREE.Mesh(mergeGeometries(tubeGeos, false)!, netMat('root'));
@@ -1166,23 +1185,35 @@ export function createRoots(renderer: THREE.WebGLRenderer, quality: SetQuality):
     return { pts, dist: ds, width: e.w ?? 3.4 };
   });
   const facePaths = branches
-    .filter((b) => b.face && b.r0 >= 0.09)
+    .filter((b) => (b.face || b === main) && b.r0 >= 0.09)
     .map((b) => {
       const n = Math.max(3, Math.ceil(b.len! / 0.6));
       const pts: THREE.Vector3[] = [];
       const ds: number[] = [];
       for (let i = 0; i <= n; i++) {
         const p = b.curve!.getPointAt(i / n);
-        if (p.z < -0.8) break;
+        if (p.z < -0.8) {
+          // the main root reaches the face only after its run under the sea floor
+          if (pts.length || b !== main) break;
+          continue;
+        }
         pts.push(p);
         ds.push(b.d0 + (i / n) * b.len!);
       }
-      return { pts, dist: ds, width: b.r0 > 0.3 ? 2.4 : 1.4 };
+      return { pts, dist: ds, width: b.r0 > 0.3 ? 5.2 : 3.0 };
     })
     .filter((p) => p.pts.length > 1);
   const ribbonMat = (face: boolean) =>
     new THREE.ShaderMaterial({
-      uniforms: { ...netU, ...waterU, uAmt: { value: 1 }, uFaceZ: { value: face ? 0.03 : -1e4 }, uNightGlow: face ? { value: 0 } : nightGlowU },
+      uniforms: {
+        ...netU,
+        ...waterU,
+        uAmt: { value: 1 },
+        uFaceZ: { value: face ? 0.03 : -1e4 },
+        uNightGlow: face ? { value: 0 } : nightGlowU,
+        uProfile: { value: profileTex },
+        uProfX: { value: new THREE.Vector2(PX0, PX1) },
+      },
       vertexShader: /* glsl */ `
         attribute float aDist;
         attribute float aSide;
@@ -1205,14 +1236,30 @@ export function createRoots(renderer: THREE.WebGLRenderer, quality: SetQuality):
         uniform float uAmt;
         uniform float uFaceZ;
         uniform float uNightGlow;
+        uniform sampler2D uProfile;
+        uniform vec2 uProfX;
         varying float vDist;
         varying float vSide;
         varying vec3 vW;
+        float profileTop(float x) {
+          float u = clamp((x - uProfX.x) / (uProfX.y - uProfX.x), 0.0, 1.0) * ${PROFILE_N - 1}.0;
+          float i0 = floor(u);
+          float a = texelFetch(uProfile, ivec2(int(i0), 0), 0).r;
+          float b = texelFetch(uProfile, ivec2(int(min(i0 + 1.0, ${PROFILE_N - 1}.0)), 0), 0).r;
+          return mix(a, b, u - i0);
+        }
         void main() {
           if (uFaceZ < -1000.0 && vW.z > uCut) discard;
           float lit;
           vec3 g = netGlow(vDist, lit);
-          float across = exp(-vSide * vSide * 6.0) * 0.5 + exp(-vSide * vSide * 60.0) * 0.7;
+          float s2 = vSide * vSide;
+          float across = exp(-s2 * 6.0) * 0.5 + exp(-s2 * 60.0) * 0.7;
+          // on the cut face: a tight line and a wide soft halo of light in the earth around each root,
+          // kept under the ground line so none of it hangs in the air in front of the village
+          if (uFaceZ > -1000.0)
+            across = (exp(-s2 * 30.0) * 0.5 + exp(-s2 * 6.0) * 0.45 + exp(-s2 * 2.2) * 0.25 * (1.0 - s2)) * smoothstep(0.1, -0.7, vW.y - profileTop(vW.x));
+          // on the ground at night the pulses' tails add light; hold the plan near its old level among the homes
+          else g *= 0.72;
           float L = waterPath(cameraPosition, vW);
           gl_FragColor = vec4((g + vec3(1.0, 0.5, 0.14) * lit * uNightGlow) * across * uAmt * exp(-L * uWaterDens * 0.9), 1.0);
         }`,
@@ -1814,10 +1861,15 @@ export function createRoots(renderer: THREE.WebGLRenderer, quality: SetQuality):
     { p: -0.66, cam: [140, -10.6, -18.9], look: [86, -9.4, -20], fov: 34, focus: 54, aperture: 0.05, shift: 0, tall: 0 },
     { p: -0.5, cam: [124, -10.8, -19.0], look: [84, -9.4, -20], fov: 34, focus: 38, aperture: 0.07, shift: 0, tall: 0 },
     { p: -0.4, cam: [102, -8.2, -10], look: [80, -7.4, -19], fov: 36, focus: 24, aperture: 0.08, shift: 0.03, tall: 0.02 },
-    // Back out through the cut, the way you step back from a diorama's glass: the root climbs into the island.
-    { p: -0.33, cam: [110, -4.5, -3], look: [92, -6, -22], fov: 38, focus: 26, aperture: 0.07, shift: 0.05, tall: 0.04 },
-    { p: -0.26, cam: [104, 0.5, 34], look: [64, -5, -6], fov: 38, focus: 52, aperture: 0.05, shift: 0.12, tall: 0.08 },
-    { p: -0.15, cam: [58, 4.5, 86], look: [12, -5, 0], fov: 36, focus: 92, aperture: 0.045, shift: 0.24, tall: 0.16 },
+    // Follow the light up the slope and surface facing the beach and the village: the first frame above
+    // water is the island. The view stays more than 40 degrees off the cut, so nothing beyond it shows.
+    // Then step back through the cut, the way you step back from a diorama's glass: the section rises into
+    // the frame under the village, with the root climbing through it.
+    { p: -0.35, cam: [90, -1.4, -5.5], look: [66, -2.5, -22], fov: 37, focus: 22, aperture: 0.07, shift: 0.04, tall: 0.03 },
+    { p: -0.315, cam: [82, 2.6, 4], look: [62, 0.6, -22], fov: 38, focus: 26, aperture: 0.06, shift: 0.06, tall: 0.05 },
+    { p: -0.27, cam: [72, 3.4, 22], look: [52, -2.6, -8], fov: 38, focus: 30, aperture: 0.055, shift: 0.1, tall: 0.07 },
+    { p: -0.2, cam: [62, 3.9, 46], look: [34, -4.2, -4], fov: 38, focus: 50, aperture: 0.05, shift: 0.16, tall: 0.11 },
+    { p: -0.11, cam: [46, 5.2, 86], look: [12, -5, 0], fov: 36, focus: 90, aperture: 0.045, shift: 0.26, tall: 0.17 },
     // The whole cut-away island: the village above, the network below.
     { p: 0.02, cam: [22, 7, 122], look: [0, -6, 0], fov: 34, focus: 124, aperture: 0.04, shift: 0.3, tall: 0.2 },
     { p: 0.2, cam: [2, 11, 124], look: [-2, -4, 0], fov: 34, focus: 124, aperture: 0.04, shift: 0.3, tall: 0.2 },
@@ -1911,7 +1963,7 @@ export function createRoots(renderer: THREE.WebGLRenderer, quality: SetQuality):
       face.position.z = cut;
       setProfile(cut);
       faceZ.value = cut + 0.03;
-      faceAmt.value = 0.55 * (1 - smooth(0.2, 0.24, p));
+      faceAmt.value = 1.0 * (1 - smooth(0.2, 0.24, p));
       faceRibbons.visible = faceAmt.value > 0.01;
       grass.visible = cut < 0.4;
 

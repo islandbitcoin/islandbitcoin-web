@@ -55,6 +55,7 @@ export function createOcean(
     uShallowC: { value: new THREE.Color() },
     uBio: { value: 0 },
     uFogDensity: { value: 0.0016 },
+    uClimbHaze: { value: 0 },
     uShock: { value: new THREE.Vector4(0, 0, 99, 0) },
     uPanHole: { value: 0 },
     uSunUp: { value: 1 },
@@ -118,6 +119,7 @@ export function createOcean(
       uniform vec3 uShallowC;
       uniform float uBio;
       uniform float uFogDensity;
+      uniform float uClimbHaze;
       uniform vec4 uShock;
       uniform float uPanHole;
       uniform float uSunUp;
@@ -217,6 +219,20 @@ void main() {
         // Fade to the exact sky colour at the horizon.
         vec3 hz = skyGradient(normalize(vec3(-V.x, 0.012, -V.z)));
         float fog = 1.0 - exp(-dist * uFogDensity);
+        if (uClimbHaze > 0.0) {
+          // The climb to orbit. Seen steeply from above, the view's compass direction collapses
+          // (the haze would take the zenith's colour) and the sea right below is near enough to
+          // show through as a dark patch. Toward straight down, use the horizon colour averaged
+          // round the compass, and keep the sea inside the haze.
+          float steep = smoothstep(0.35, 0.8, V.y) * uClimbHaze;
+          vec3 avgHz = vec3(0.0);
+          for (int i = 0; i < 8; i++) {
+            float a = float(i) * 0.7853982;
+            avgHz += skyGradient(normalize(vec3(cos(a), 0.012, sin(a))));
+          }
+          hz = mix(hz, avgHz * 0.125, steep);
+          fog = max(fog, steep);
+        }
         col = mix(col, hz, fog);
         gl_FragColor = vec4(col, 1.0);
       }

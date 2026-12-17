@@ -20,6 +20,8 @@ import {
   type SetQuality,
   type Shot,
 } from './kit';
+import { BEAT, createBand } from './panfolk';
+import { music } from '../../music';
 
 // Pillar 1, Community: a steel band at night. Twelve chrome pans stand in a ring under string
 // lights; a melody passes from pan to pan, and a gold line closes the circle on the floor.
@@ -32,11 +34,6 @@ const FLOOR_RING = 1.55;
 const HERO = Math.PI / 2;
 const DEG = Math.PI / 180;
 const TILT = 15 * DEG;
-const LEAD = 0.14; // strikes are scheduled this far ahead so the sticks can swing down to them
-const hash = (n: number) => {
-  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-  return x - Math.floor(x);
-};
 
 // The hero pan, where the island's last frame becomes the panyard's first.
 const heroOut = new THREE.Vector3(Math.cos(HERO), 0, Math.sin(HERO));
@@ -65,34 +62,8 @@ export const PANYARD_SHOTS: Shot[] = [
   { p: 0.62, cam: [0.0, 3.45, 0.045], look: [0, 0, 0], fov: 60, focus: 3.4, aperture: 0.03, shift: 0, tall: 0 },
 ];
 
-// ---- the players: one behind each pan, sticks in both hands
-const PLAYER_BACK = 0.46;
-const L_UP = 0.29;
-const L_FORE = 0.27;
-const L_STICK = 0.36;
-const SKIN = ['#4a2c1d', '#5b3523', '#3d2418', '#6b4128', '#4f301f', '#2f1c13'];
-const SHIRT = ['#2a2522', '#7d1b22', '#8c6a17', '#0f4647', '#151519', '#b9b2a3', '#1d335c', '#4f1428', '#8f4a1d', '#1f4524', '#6d665b', '#0c0c0f'];
-const PANTS = ['#1b1b20', '#2b2f3a', '#3a3128', '#15161a'];
-
-function torsoGeometry() {
-  const prof: Array<[number, number]> = [
-    [0.0, 0.0], [0.15, 0.0], [0.16, 0.06], [0.148, 0.18], [0.146, 0.28], [0.164, 0.4], [0.176, 0.47], [0.17, 0.52], [0.148, 0.565], [0.115, 0.6], [0.075, 0.625], [0.054, 0.64], [0.05, 0.72], [0.0, 0.73],
-  ];
-  const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 32);
-  g.scale(1.18, 1, 0.66);
-  return g;
-}
-function limbGeometry(r0: number, r1: number) {
-  const g = new THREE.CylinderGeometry(r1, r0, 1, 10, 1);
-  g.translate(0, 0.5, 0);
-  return g;
-}
-
-interface Arm {
-  note: number;
-  prev: number;
-  at: number;
-}
+// ---- the players stand this far behind their pans (panfolk.ts builds and moves them)
+const PLAYER_BACK = 0.5;
 
 const PAN_PARS = /* glsl */ `
 uniform float uHit[29];
@@ -274,8 +245,6 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
     hits: Float32Array;
     angle: number;
     live: number;
-    arms: [Arm, Arm];
-    nextArm: number;
   }
   const pans: PanItem[] = [];
   const panRoot = new THREE.Group();
@@ -313,7 +282,7 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
       panRoot.add(leg);
     }
     panRoot.add(g);
-    pans.push({ group: g, uniforms, hits, angle: a, live: 0, arms: [{ note: 26, prev: 26, at: -100 }, { note: 27, prev: 27, at: -100 }], nextArm: 0 });
+    pans.push({ group: g, uniforms, hits, angle: a, live: 0 });
   }
   scene.add(panRoot);
 
@@ -332,170 +301,19 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
     }
   }
 
-  const NP = N;
-  const figMat = () => new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0, envMap: env, envMapIntensity: 0.4 });
-  const torsos = new THREE.InstancedMesh(torsoGeometry(), figMat(), NP);
-  const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.1, 18, 14), figMat(), NP);
-  const hair = new THREE.InstancedMesh(new THREE.SphereGeometry(0.104, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), figMat(), NP);
-  const legs = new THREE.InstancedMesh(limbGeometry(0.066, 0.048), figMat(), NP * 2);
-  const shoes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 0.07, 0.25), figMat(), NP * 2);
-  const uppers = new THREE.InstancedMesh(limbGeometry(0.05, 0.042), figMat(), NP * 2);
-  const fores = new THREE.InstancedMesh(limbGeometry(0.038, 0.03), figMat(), NP * 2);
-  const hands = new THREE.InstancedMesh(new THREE.SphereGeometry(0.038, 10, 8), figMat(), NP * 2);
-  const stickMat = new THREE.MeshStandardMaterial({ color: 0xc8a878, roughness: 0.5, envMap: env });
-  const sticks = new THREE.InstancedMesh(limbGeometry(0.0065, 0.0065), stickMat, NP * 2);
-  const tipMat = new THREE.MeshStandardMaterial({ color: 0x8e1b1b, roughness: 0.45, envMap: env });
-  const tips = new THREE.InstancedMesh(new THREE.SphereGeometry(0.017, 10, 8), tipMat, NP * 2);
-  const players = new THREE.Group();
-  players.add(torsos, heads, hair, legs, shoes, uppers, fores, hands, sticks, tips);
-  [torsos, heads, hair, legs, shoes].forEach((m) => (m.castShadow = true));
-  [uppers, fores, hands, sticks, tips, torsos, heads, hair, legs, shoes].forEach((m) => {
-    m.frustumCulled = false;
-    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  });
-  scene.add(players);
-
-  const colour = new THREE.Color();
-  interface Player {
-    pos: THREE.Vector3;
-    yaw: number;
-    scale: number;
-    phase: number;
-    pan: PanItem;
-  }
-  const people: Player[] = pans.map((pan, i) => {
-    const out = new THREE.Vector3(Math.cos(pan.angle), 0, Math.sin(pan.angle));
-    const pos = new THREE.Vector3(pan.group.position.x, 0, pan.group.position.z).addScaledVector(out, PLAYER_BACK);
-    const scale = 0.95 + hash(i * 3.1) * 0.1;
-    const skin = SKIN[i % SKIN.length];
-    torsos.setColorAt(i, colour.set(SHIRT[i % SHIRT.length]));
-    heads.setColorAt(i, colour.set(skin));
-    hair.setColorAt(i, colour.set('#0b0908'));
-    for (const k of [0, 1]) {
-      legs.setColorAt(i * 2 + k, colour.set(PANTS[i % PANTS.length]));
-      shoes.setColorAt(i * 2 + k, colour.set(i % 3 ? '#0e0e10' : '#e8e8e8'));
-      uppers.setColorAt(i * 2 + k, colour.set(SHIRT[i % SHIRT.length]));
-      fores.setColorAt(i * 2 + k, colour.set(skin));
-      hands.setColorAt(i * 2 + k, colour.set(skin));
-    }
-    return { pos, yaw: Math.atan2(-out.x, -out.z), scale, phase: hash(i + 0.5) * 6.28, pan };
-  });
-
-  const qY = new THREE.Quaternion();
-  const qT = new THREE.Quaternion();
-  const qBody = new THREE.Quaternion();
-  const qHead = new THREE.Quaternion();
-  const qNod = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.35);
-  const hairC = new THREE.Vector3();
-  const UP = new THREE.Vector3(0, 1, 0);
-  const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3() };
-  const one = new THREE.Vector3(1, 1, 1);
-  function place(mesh: THREE.InstancedMesh, i: number, at: THREE.Vector3, q: THREE.Quaternion, sc: THREE.Vector3) {
-    m4.compose(at, q, sc);
-    mesh.setMatrixAt(i, m4);
-  }
-  const segScale = new THREE.Vector3();
-  function segment(mesh: THREE.InstancedMesh, i: number, A: THREE.Vector3, B: THREE.Vector3, w = 1) {
-    const d = tmp.e.subVectors(B, A);
-    const len = d.length();
-    qT.setFromUnitVectors(UP, d.multiplyScalar(1 / Math.max(len, 1e-5)));
-    place(mesh, i, A, qT, segScale.set(w, len, w));
-  }
-  const notePos = (pan: PanItem, id: number, out: THREE.Vector3) => out.copy(noteLocal[Math.max(0, Math.min(noteLocal.length - 1, id))]).applyMatrix4(pan.group.matrixWorld);
-  const panUp = (pan: PanItem, out: THREE.Vector3) => out.set(0, 1, 0).applyQuaternion(pan.group.quaternion);
-
-  // Where a stick's tip is: hovering over the last note, then a quick drop onto the next.
-  const tipAt = (pan: PanItem, arm: Arm, now: number, out: THREE.Vector3) => {
-    const dt = now - arm.at;
-    const n = panUp(pan, tmp.d);
-    const from = notePos(pan, arm.prev, tmp.a);
-    const to = notePos(pan, arm.note, tmp.b);
-    let lift: number;
-    let k: number;
-    if (dt < -LEAD) {
-      lift = 0.13;
-      k = smooth(-0.5, -LEAD, dt);
-    } else if (dt < 0) {
-      const u = (dt + LEAD) / LEAD;
-      lift = 0.13 * (1 - u * u);
-      k = 1;
-    } else {
-      const u = Math.min(dt / 0.2, 1);
-      lift = 0.13 * (1 - (1 - u) * (1 - u));
-      k = 1;
-    }
-    return out.copy(from).lerp(to, k).addScaledVector(n, lift + 0.012);
-  };
-
-  const shoulder = new THREE.Vector3();
-  const hand = new THREE.Vector3();
-  const elbow = new THREE.Vector3();
-  const tipV = new THREE.Vector3();
-  const fwd = new THREE.Vector3();
-  const right = new THREE.Vector3();
-  const pole = new THREE.Vector3();
-  function pose(now: number) {
-    people.forEach((pl, i) => {
-      const live = pl.pan.live;
-      // Sway with the music: a small bob on the beat, a lean into the pan.
-      const beat = Math.sin(now * 6.28 * 1.15 + pl.phase);
-      const bob = 0.012 * live * beat;
-      const lean = 0.16 + 0.05 * live * Math.sin(now * 3.6 + pl.phase);
-      const sw = 0.05 * live * Math.sin(now * 2.2 + pl.phase);
-      qY.setFromAxisAngle(UP, pl.yaw + sw);
-      fwd.set(0, 0, 1).applyQuaternion(qY);
-      right.set(1, 0, 0).applyQuaternion(qY);
-      const S = pl.scale;
-      // legs and shoes
-      for (const k of [0, 1]) {
-        const side = k ? 1 : -1;
-        const hip = tmp.a.copy(pl.pos).addScaledVector(right, side * 0.095 * S).setY(0.88 * S + bob);
-        const ankle = tmp.b.copy(pl.pos).addScaledVector(right, side * 0.12 * S).addScaledVector(fwd, 0.02).setY(0.06);
-        segment(legs, i * 2 + k, hip, ankle, S);
-        place(shoes, i * 2 + k, tmp.c.copy(ankle).addScaledVector(fwd, 0.05).setY(0.035), qY, tmp.d.set(S, S, S));
-      }
-      // torso, leaning toward the pan
-      const hips = tmp.c.copy(pl.pos).setY(0.84 * S + bob);
-      qBody.setFromAxisAngle(right, lean).multiply(qY);
-      place(torsos, i, hips, qBody, tmp.d.set(S, S, S));
-      const neck = tmp.a.set(0, 0.73 * S, 0).applyQuaternion(qBody).add(hips);
-      qHead.copy(qBody).multiply(qNod);
-      const headC = tmp.b.set(0, 0.1 * S, 0.02 * S).applyQuaternion(qHead).add(neck);
-      place(heads, i, headC, qHead, tmp.d.set(0.82 * S, 1.02 * S, 0.94 * S));
-      hairC.copy(headC).addScaledVector(tmp.e.set(0, 0.012, -0.012).applyQuaternion(qHead), S);
-      place(hair, i, hairC, qHead, tmp.d.set(0.85 * S, 0.98 * S, 0.97 * S));
-      // arms: tip → hand along the stick → elbow by two-bone IK
-      for (const k of [0, 1]) {
-        const side = k ? 1 : -1;
-        shoulder.set(side * 0.2 * S, 0.55 * S, 0).applyQuaternion(qBody).add(hips);
-        const arm = pl.pan.arms[k];
-        if (live > 0.02 || arm.at > now - 2) tipAt(pl.pan, arm, now, tipV);
-        else tipV.copy(notePos(pl.pan, k ? 27 : 26, tmp.e)).addScaledVector(panUp(pl.pan, tmp.d), 0.16);
-        const B = tmp.a.copy(shoulder).addScaledVector(UP, -0.42 * S).addScaledVector(fwd, 0.2 * S);
-        hand.subVectors(B, tipV).normalize().multiplyScalar(L_STICK).add(tipV);
-        const reach = (L_UP + L_FORE) * S;
-        const dv = tmp.b.subVectors(hand, shoulder);
-        let d = dv.length();
-        if (d > reach * 0.995) {
-          hand.copy(shoulder).addScaledVector(dv.normalize(), reach * 0.995);
-          d = reach * 0.995;
-        } else dv.normalize();
-        const a1 = L_UP * S;
-        const a2 = L_FORE * S;
-        const along = (a1 * a1 - a2 * a2 + d * d) / (2 * d);
-        const h = Math.sqrt(Math.max(a1 * a1 - along * along, 0));
-        pole.copy(right).multiplyScalar(side * 0.7).addScaledVector(UP, -0.7).addScaledVector(fwd, -0.2);
-        pole.addScaledVector(dv, -pole.dot(dv)).normalize();
-        elbow.copy(shoulder).addScaledVector(dv, along).addScaledVector(pole, h);
-        segment(uppers, i * 2 + k, shoulder, elbow, S);
-        segment(fores, i * 2 + k, elbow, hand, S);
-        place(hands, i * 2 + k, hand, qY, tmp.d.set(S, S, S));
-        segment(sticks, i * 2 + k, hand, tipV);
-        place(tips, i * 2 + k, tipV, qY, one);
-      }
-    });
-    [torsos, heads, hair, legs, shoes, uppers, fores, hands, sticks, tips].forEach((m) => (m.instanceMatrix.needsUpdate = true));
-  }
+  // ---- the band (panfolk.ts): one player behind each pan, facing in
+  const band = createBand(
+    env,
+    quality,
+    pans.map((pan) => {
+      const out = new THREE.Vector3(Math.cos(pan.angle), 0, Math.sin(pan.angle));
+      // the hero pan's player a step further back, clear of the opening shots that look down into his pan
+      const pos = new THREE.Vector3(pan.group.position.x, 0, pan.group.position.z).addScaledVector(out, pan === pans[0] ? PLAYER_BACK + 0.1 : PLAYER_BACK);
+      return { pan: pan.group, hits: pan.hits, pos, yaw: Math.atan2(-out.x, -out.z) };
+    }),
+    noteLocal,
+  );
+  scene.add(band.group);
 
   // ---- the floor: wet concrete with the pans mirrored in it, and the gold circle
   const mirror = new Mirror(quality.reflScale, 0);
@@ -579,48 +397,23 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
   scene.add(glintA, glintB);
   scene.environment = env;
 
-  // ---- the melody: it starts at the hero pan and spreads both ways round the ring
+  // ---- the beat: the calypso's own clock while it plays (music.ts), else the film's at the same tempo.
+  // The band comes in pan by pan, from the hero pan round both ways.
   const order = [0, 1, 11, 2, 10, 3, 9, 4, 8, 5, 7, 6];
-  const scale = [
-    [0, 2, 4, 7, 9],
-    [12, 14, 17, 19, 21],
-    [24, 25, 26, 27, 28],
-  ];
-  let tick = 0;
-  let nextAt = 0;
-  let nextChord = 0;
-  let active = 1;
-  const PENTA = [0, 2, 4, 7, 9];
-  const cues: Array<{ at: number; midi: number; vel: number }> = [];
-  function strike(pan: PanItem, at: number, seed: number) {
-    const ring = hash(seed) < 0.55 ? 0 : hash(seed + 3) < 0.7 ? 1 : 2;
-    const notes = scale[ring];
-    const id = notes[Math.floor(hash(seed + 7) * notes.length) % notes.length];
-    pan.hits[id] = at;
-    const arm = pan.arms[pan.nextArm];
-    pan.nextArm ^= 1;
-    arm.prev = arm.note;
-    arm.note = id;
-    arm.at = at;
-    const k = ring === 0 ? id : ring === 1 ? id - 12 : id - 24;
-    cues.push({ at, midi: 55 + 12 * ring + PENTA[k % 5] + 12 * Math.floor(k / 5), vel: 0.5 + 0.4 * hash(seed + 11) });
-  }
-  function play(now: number, p: number) {
-    active = 1 + Math.floor(smooth(-0.44, 0.2, p) * 11.999);
-    const ahead = now + LEAD;
-    if (ahead < nextAt - 1 || ahead - nextAt > 1) nextAt = ahead;
-    while (ahead >= nextAt) {
-      const live = order.slice(0, active).sort((a, b) => a - b);
-      const pan = pans[live[tick % live.length]];
-      strike(pan, nextAt, tick);
-      if (tick % 4 === 0) strike(pan, nextAt, tick + 101);
-      tick++;
-      nextAt += active > 6 ? 0.16 : 0.22;
+  const DOWNBEAT = 0.02; // seconds into calypso.m4a of its first downbeat
+  let phaseOff = 0;
+  let lastTime = -1;
+  function beatAt(time: number, dt: number) {
+    const own = time / BEAT;
+    const track = music.get('calypso');
+    if (track && track.playing()) {
+      let d = (track.time() - DOWNBEAT) / BEAT - own - phaseOff;
+      d -= Math.round(d / 2) * 2; // the groove repeats every two beats
+      // Just arrived: land on the beat at once. Already watching: ease onto it, no jump.
+      phaseOff += lastTime < 0 || time - lastTime > 0.3 ? d : d * Math.min(1, dt * 2.5);
     }
-    if (p > 0.24 && now >= nextChord) {
-      pans.forEach((pan, i) => strike(pan, ahead + i * 0.012, tick * 13 + i));
-      nextChord = now + (p > 0.42 ? 0.9 : 1.5);
-    }
+    lastTime = time;
+    return own + phaseOff;
   }
 
 
@@ -632,22 +425,16 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
     update(p, time, dt, aspect) {
       const s = sampleShots(PANYARD_SHOTS, p);
       frameCamera(camera, s, aspect);
-      play(time, p);
-      // Sound: each strike is announced as it lands; stale ones (after a jump) are dropped.
-      for (let i = cues.length - 1; i >= 0; i--) {
-        const cu = cues[i];
-        if (cu.at <= time) {
-          if (time - cu.at < 0.25) window.dispatchEvent(new CustomEvent('ib:cue', { detail: { name: 'pan', midi: cu.midi, vel: cu.vel } }));
-          cues.splice(i, 1);
-        } else if (cu.at > time + 2) cues.splice(i, 1);
-      }
+      const active = 1 + smooth(-0.44, 0.2, p) * 11;
       pans.forEach((pan, i) => {
-        const want = order.indexOf(i) < active ? 1 : 0;
-        pan.live += (want - pan.live) * Math.min(1, dt * 3);
+        pan.live = Math.min(1, Math.max(0, active - order.indexOf(i)));
         pan.uniforms.uLive.value = pan.live;
         pan.uniforms.uNow.value = time;
       });
-      pose(time);
+      const heard = band.update(beatAt(time, dt), time, pans.map((pan) => pan.live));
+      // Sound: lead notes as they land, for when the recorded calypso is off (sound.ts mutes them under it).
+      for (const cu of heard) window.dispatchEvent(new CustomEvent('ib:cue', { detail: { name: 'pan', midi: cu.midi, vel: cu.vel } }));
+      if (quality.tier === 'high') lamp.shadow.needsUpdate = true;
       const arc = smooth(-0.3, 0.3, p);
       floorU.uArc.value = arc;
       pulse = arc >= 0.999 ? Math.min(1, pulse + dt * 1.5) : Math.max(0, pulse - dt * 2);
@@ -673,6 +460,7 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
       floorU.uMirrorTexel.value.set(1 / mirror.rt.width, 1 / mirror.rt.height);
     },
     dispose() {
+      band.dispose();
       mirror.dispose();
       env.dispose();
       scene.traverse((o) => {
