@@ -9,6 +9,9 @@ export interface NavHooks {
   anchors: () => number[];
   /** Film position for a scroll position, as home.ts maps it. */
   cAt: (y: number) => number;
+  /** Whether the film has everything for the move to scene k (a first visit may still be
+   *  building it). Play waits on the current shot until it does. */
+  ready?: (k: number) => boolean;
 }
 
 interface SoundApi {
@@ -20,6 +23,11 @@ const SWIPE_RATIO = 1.4;
 // Play: one scene's trip takes PLAY_TRAVEL times its weight, then the film holds there.
 const PLAY_TRAVEL = 4800;
 const PLAY_HOLD = 1900;
+/** The longest play waits on a shot for the next world before moving on anyway, ms. */
+const READY_WAIT = 8000;
+/** The most a move's clock advances in one frame, ms: a slow frame pauses the move
+ *  instead of skipping part of it (round 6, his first run on an iPhone). */
+const MAX_STEP = 40;
 // Longer holds where there is something to stay for: the One Love spin and its theme (5), and
 // the panyard's players and calypso (7).
 const HOLD: Record<number, number> = { 5: 5200, 7: 3200 };
@@ -198,9 +206,12 @@ export function initNav(hooks: NavHooks) {
     const w1 = linger ? filmTime(u1) : u1;
     const span = Math.abs(u1 - u0);
     const total = span > 1e-6 ? (ms * Math.abs(w1 - w0)) / span : ms;
-    const t0 = performance.now();
+    let prev = performance.now();
+    let elapsed = 0;
     const frame = (now: number) => {
-      const t = Math.min(1, (now - t0) / total);
+      elapsed += Math.min(Math.max(0, now - prev), MAX_STEP);
+      prev = now;
+      const t = Math.min(1, elapsed / total);
       const w = w0 + (w1 - w0) * cruise(t);
       scrollTo({ top: t < 1 ? yAt(linger ? filmPos(w) : w) : to, behavior: 'instant' });
       if (t < 1) {
@@ -235,8 +246,10 @@ export function initNav(hooks: NavHooks) {
   }
 
   // ---- play: the day as a film, scene by scene with a hold on each
+  let waited = 0;
   function setPlaying(on: boolean) {
     playing = on;
+    waited = 0;
     playBtn.setAttribute('aria-pressed', String(on));
     html.classList.toggle('is-playing', on);
     if (on) reveal();
@@ -250,6 +263,12 @@ export function initNav(hooks: NavHooks) {
       setPlaying(false);
       return;
     }
+    if (hooks.ready && !hooks.ready(k) && waited < READY_WAIT) {
+      waited += 250;
+      holdTimer = window.setTimeout(advance, 250);
+      return;
+    }
+    waited = 0;
     travel(k, PLAY_TRAVEL * WEIGHT[k], () => {
       const hold = HOLD[k] ?? PLAY_HOLD;
       if (playing) holdTimer = window.setTimeout(advance, reduced ? PLAY_TRAVEL + hold : hold);

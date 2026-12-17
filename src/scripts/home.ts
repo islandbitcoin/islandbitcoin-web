@@ -274,6 +274,6 @@ if (shot !== null) {
 }
 update();
 // Swipe, keys, the rail and the scene control. Stills for review (?shot=) leave it out.
-if (shot === null) initNav({ anchors: () => anchors, cAt: cFromScroll });
+if (shot === null) initNav({ anchors: () => anchors, cAt: cFromScroll, ready: (k) => !film || film.readyFor(k) });
 // Let the page paint first, then bring in the film.
 requestAnimationFrame(() => setTimeout(loadFilm, 30));

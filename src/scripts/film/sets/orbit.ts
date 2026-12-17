@@ -774,6 +774,12 @@ export interface OrbitSet {
   readonly camera: THREE.PerspectiveCamera;
   update(c: number, time: number, dt: number, aspect: number, s: Sampled): OrbitLook;
   prepare(renderer: THREE.WebGLRenderer): void;
+  /** Uploads one loaded Earth texture to the GPU; false when none is waiting. */
+  uploadNext(renderer: THREE.WebGLRenderer): boolean;
+  /** Every Earth texture has arrived (or failed) and none waits for its upload. */
+  texturesReady(): boolean;
+  /** Starts fetching the One Love footage ahead of its scene. */
+  preloadFootage(): void;
   resize(w: number, h: number): void;
   dispose(): void;
 }
@@ -825,8 +831,12 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
     uFlare: { value: 1 },
   };
   const textures: THREE.Texture[] = [];
+  const pending: THREE.Texture[] = [];
+  let settled = 0;
   const load = (file: string, slot: string, flag: 'x' | 'y' | 'z' | 'w', srgb = true) =>
-    loader.load(file, (t) => {
+    loader.load(
+      file,
+      (t) => {
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       t.anisotropy = big ? 8 : 4;
       t.wrapS = slot === 'uDay' || slot === 'uNight' ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
@@ -835,11 +845,15 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
       U[slot].value = t;
       has[flag] = 1;
       textures.push(t);
-      // Upload now, in idle time, so the first look at the globe never waits on the GPU.
-      const up = () => renderer.initTexture(t);
-      if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(up, { timeout: 1500 });
-      else setTimeout(up, 60);
-    });
+      // The film uploads it while the picture holds still (uploadNext), so neither the first
+      // look at the globe nor a move waits on the GPU. Safari has no idle callback, and a timed
+      // upload there landed mid-move on his iPhone (round 6).
+      pending.push(t);
+      settled++;
+      },
+      undefined,
+      () => settled++,
+    );
   load(big ? 'textures/earth-day-4k.jpg' : 'textures/earth-day-2k.jpg', 'uDay', 'x');
   load(big ? 'textures/earth-night-4k.jpg' : 'textures/earth-night-2k.jpg', 'uNight', 'y');
   load(big ? 'textures/carib-day.jpg' : 'textures/carib-day-2k.jpg', 'uCDay', 'z');
@@ -960,6 +974,18 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
     name: 'One Love Bitcoin',
     scene,
     camera,
+    uploadNext(r: THREE.WebGLRenderer) {
+      const t = pending.shift();
+      if (!t) return false;
+      r.initTexture(t);
+      return true;
+    },
+    texturesReady() {
+      return settled >= 4 && pending.length === 0;
+    },
+    preloadFootage() {
+      if (!isStill()) footage();
+    },
     prepare(r: THREE.WebGLRenderer) {
       if (cloudsReady) return;
       cloudsReady = true;

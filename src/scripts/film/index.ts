@@ -43,6 +43,8 @@ export interface Film {
   setTarget(c: number): void;
   resize(): void;
   destroy(): void;
+  /** Whether the move to film key k can run without building anything on the way. */
+  readyFor(k: number): boolean;
   readonly keyCount: number;
 }
 
@@ -705,7 +707,8 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     frameCount++;
     // Resolution steps come before the frame is drawn: resizing the canvas clears it, and a
     // resize after the draw put one empty frame on screen (round 6, the blank frame he saw).
-    if (!still && frameCount > 40) {
+    if (skipAdapt > 0) skipAdapt--;
+    else if (!still && frameCount > 40) {
       if (dt > 1 / 40) slowFrames++;
       else if (dt < 1 / 57) fastFrames++;
       if (slowFrames > 45) {
@@ -725,6 +728,99 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
       }
     }
     render(dt);
+    warmTick(now);
+  }
+
+  // ---- warm-up (round 6: his first run on an iPhone stuttered at every move, then jumped ahead).
+  // The space sequence and the pillar worlds are built and compiled, and the Earth's textures
+  // uploaded, one task at a time and only while the picture holds still: the title screen, the
+  // opening shot, the holds between scenes. A move never shares its frames with a build. Play
+  // asks readyFor() before each move and waits on the shot until the next world is warm.
+  let orbitWarm = false;
+  let mainDrawn = false;
+  // per pillar world: 0 not built, 1 compiling, 2 compiled, 3 drawn once off screen (warm)
+  const setStage = SET_BUILDERS.map(() => 0);
+  const warmRT = new THREE.WebGLRenderTarget(64, 64, { type: post.hdr.texture.type, samples: post.hdr.samples });
+  // Shows every hidden object of a world for one synchronous pass, then hides them again.
+  function allShown(root: THREE.Object3D, fn: () => void) {
+    const hidden: THREE.Object3D[] = [];
+    root.traverse((o) => {
+      if (!o.visible) {
+        hidden.push(o);
+        o.visible = true;
+      }
+    });
+    try {
+      fn();
+    } finally {
+      hidden.forEach((o) => (o.visible = false));
+    }
+  }
+  // One small draw off screen also sends a world's shapes to the GPU, which compiling alone
+  // leaves to its first real frame: the stalls at the panyard and the roots.
+  function warmDraw(world: THREE.Scene, cam: THREE.Camera) {
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(warmRT);
+    allShown(world, () => renderer.render(world, cam));
+    renderer.setRenderTarget(prev);
+  }
+  let footageAsked = false;
+  let warmBusy = false;
+  let warmAt = 0;
+  let stillC = Number.NaN;
+  let stillSince = 0;
+  let skipAdapt = 0;
+  const settle = (p: Promise<unknown>, done: () => void) =>
+    p.catch(() => undefined).then(() => {
+      done();
+      warmBusy = false;
+    });
+  function warmTick(now: number) {
+    // the opening camera move counts as a move
+    if (Math.abs(c - stillC) > 1e-4 || Number.isNaN(stillC) || introT < 1) {
+      stillC = c;
+      stillSince = now;
+      return;
+    }
+    if (warmBusy || now - stillSince < 250 || now - warmAt < 120) return;
+    warmAt = now;
+    if (!mainDrawn) {
+      mainDrawn = true;
+      lightning.prime();
+      try {
+        warmDraw(scene, camera);
+      } finally {
+        lightning.unprime();
+      }
+    } else if (!orbitWarm) {
+      warmBusy = true;
+      const o = getOrbit();
+      o.update(5, time, 0, camera.aspect, sample(5));
+      o.prepare(renderer);
+      settle(renderer.compileAsync(o.scene, o.camera), () => (orbitWarm = true));
+    } else if (orbit?.uploadNext(renderer)) {
+      // one texture per still moment
+    } else if (!footageAsked && orbit?.texturesReady()) {
+      footageAsked = true;
+      orbit.preloadFootage();
+    } else {
+      const i = setStage.findIndex((st) => st !== 3);
+      if (i < 0 || setStage[i] === 1) return;
+      const set = getSet(i);
+      set.update(0, time, 0, camera.aspect);
+      if (setStage[i] === 0) {
+        warmBusy = true;
+        setStage[i] = 1;
+        let compiling: Promise<unknown> = Promise.resolve();
+        allShown(set.scene, () => (compiling = renderer.compileAsync(set.scene, set.camera)));
+        settle(compiling, () => (setStage[i] = 2));
+      } else {
+        warmDraw(set.scene, set.camera);
+        setStage[i] = 3;
+      }
+    }
+    // the frame after a task is slow by design; keep it out of the resolution steps
+    skipAdapt = 2;
   }
 
   // Compile everything up front so the first scroll never stutters.
@@ -757,29 +853,6 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
   last = performance.now();
   raf = requestAnimationFrame(loop);
 
-  // Build and compile the pillar sets in the background, one at a time, before anyone scrolls there.
-  let warm = 0;
-  const warmNext = () => {
-    if (!running || warm >= SET_BUILDERS.length) return;
-    const set = getSet(warm++);
-    set.update(0, time, 0, camera.aspect);
-    renderer
-      .compileAsync(set.scene, set.camera)
-      .catch(() => undefined)
-      .then(() => window.setTimeout(warmNext, 120));
-  };
-  // round 4 orbit: the space sequence comes first in the film, so it is built and compiled first.
-  const warmOrbit = () => {
-    if (!running) return;
-    const o = getOrbit();
-    o.update(5, time, 0, camera.aspect, sample(5));
-    o.prepare(renderer);
-    renderer
-      .compileAsync(o.scene, o.camera)
-      .catch(() => undefined)
-      .then(() => window.setTimeout(warmNext, 120));
-  };
-  window.setTimeout(warmOrbit, still ? 0 : 1800);
 
   const onVis = () => {
     last = performance.now();
@@ -792,6 +865,16 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
 
   return {
     keyCount: KEYS.length,
+    readyFor(k: number) {
+      // The move to k passes the space sequence (4.38 to 5.7) or the pillar worlds (6.5 on).
+      if (k === 5 || k === 6) return orbitWarm && !!orbit?.texturesReady();
+      for (let i = 0; i < SET_BUILDERS.length; i++) {
+        const from = SET_EDGES[i] - BLEND;
+        const to = SET_EDGES[i + 1] + BLEND;
+        if (to > k - 1 && from < k && setStage[i] !== 3) return false;
+      }
+      return true;
+    },
     setTarget(v: number) {
       target = v;
     },
@@ -808,6 +891,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
       orbit?.dispose(); // round 4 orbit
       reflRT.dispose();
       cubeRT.dispose();
+      warmRT.dispose();
       renderer.dispose();
     },
   };
