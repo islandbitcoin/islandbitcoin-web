@@ -400,7 +400,7 @@ export function createPanyard(renderer: THREE.WebGLRenderer, quality: SetQuality
   // ---- the beat: the calypso's own clock while it plays (music.ts), else the film's at the same tempo.
   // The band comes in pan by pan, from the hero pan round both ways.
   const order = [0, 1, 11, 2, 10, 3, 9, 4, 8, 5, 7, 6];
-  const DOWNBEAT = 0.02; // seconds into calypso.m4a of its first downbeat
+  const DOWNBEAT = 0.02; // seconds into calypso.mp4 of its first downbeat
   let phaseOff = 0;
   let lastTime = -1;
   function beatAt(time: number, dt: number) {

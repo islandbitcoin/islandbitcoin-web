@@ -45,9 +45,9 @@ interface TrackSpec {
   loopLength?: number;
 }
 const TRACKS: TrackSpec[] = [
-  { name: 'olb', src: 'audio/olb-theme.m4a', gain: 0.9, loop: false },
+  { name: 'olb', src: 'audio/olb-theme.mp4', gain: 0.9, loop: false },
   // "Island Meet and Greet", Kevin MacLeod (incompetech.com), CC BY 4.0: a 16-bar cut.
-  { name: 'calypso', src: 'audio/calypso.m4a', gain: 0.8, loop: true, loopLength: 1693372 / 44100 },
+  { name: 'calypso', src: 'audio/calypso.mp4', gain: 0.8, loop: true, loopLength: 1693372 / 44100 },
 ];
 /** How far ahead of a window (in film position) its track starts loading. */
 const TRACK_LOAD_AHEAD = 1.2;

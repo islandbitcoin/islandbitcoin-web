@@ -7,7 +7,7 @@ import type { SetQuality } from './kit';
 // against the chrome. Every pose is a pure function of the beat and the film position, so the
 // film can be scrubbed back and forth without a pop.
 
-/** Measured from public/audio/calypso.m4a: 100 beats a minute, its first downbeat at the start. */
+/** Measured from public/audio/calypso.mp4: 100 beats a minute, its first downbeat at the start. */
 export const BPM = 100.004;
 export const BEAT = 60 / BPM;
 /** Each part repeats every four bars; the 64-beat loop holds four of them. */

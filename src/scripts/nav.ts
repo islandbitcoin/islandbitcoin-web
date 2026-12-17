@@ -295,6 +295,19 @@ export function initNav(hooks: NavHooks) {
     });
   });
 
+  // The top bar's and the menu's chapter links travel the same way. Left to the browser they
+  // would land at the top of a section, part way into the transition before its scene.
+  document.querySelectorAll<HTMLAnchorElement>('[data-bar] a[href^="#"], [data-menu-panel] a[href^="#"]').forEach((a) => {
+    const k = ANCHORS.findIndex(([id]) => '#' + id === a.getAttribute('href'));
+    if (k < 0) return;
+    a.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      interrupt();
+      go(k);
+    });
+  });
+
   // ---- one-time swipe hint on touch screens
   let hint: HTMLElement | null = null;
   function hideHint() {
