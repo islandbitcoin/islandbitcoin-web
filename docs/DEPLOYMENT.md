@@ -31,31 +31,48 @@ graph TD
 3.  **Pull & Rebuild:**
     ```bash
     cd /opt/islandbitcoin-web
-    git pull origin main
-    
-    # Rebuild Docker Image
-    docker build -t islandbitcoin-web:latest .
-    
-    # Restart Container
+    git pull --ff-only origin main
+    docker build -t islandbitcoin-web:next .
+    ```
+
+4.  **Swap the container, keeping the old one for rollback:**
+    Caddy reaches the site by the container name `islandbitcoin-web` on the `stack_core`
+    network. The container publishes no port: Caddy is its only way in.
+    ```bash
+    docker rm -f islandbitcoin-web-prev 2>/dev/null   # the rollback copy from the release before
     docker stop islandbitcoin-web
-    docker rm islandbitcoin-web
+    docker rename islandbitcoin-web islandbitcoin-web-prev
+    docker update --restart=no islandbitcoin-web-prev
     docker run -d \
       --name islandbitcoin-web \
-      --network stack_edge \
-      -p 3000:3000 \
-      islandbitcoin-web:latest
+      --network stack_core \
+      --restart unless-stopped \
+      islandbitcoin-web:next
+    docker exec caddy wget -qO /dev/null http://islandbitcoin-web:3000/ && echo up
     ```
+
+5.  **Roll back** (only if the new container misbehaves):
+    ```bash
+    docker rm -f islandbitcoin-web
+    docker rename islandbitcoin-web-prev islandbitcoin-web
+    docker update --restart=unless-stopped islandbitcoin-web
+    docker start islandbitcoin-web
+    ```
+
+The December 2026 redesign kept the old Next.js site as the stopped container
+`islandbitcoin-web-pre-redesign` (image `islandbitcoin-web:pre-redesign`). To go back to it,
+use step 5 with that name in place of `islandbitcoin-web-prev`.
 
 ## Docker Configuration
 
 The `Dockerfile` builds the static site with Node 22 and serves `out/` with nginx on
 port 3000, the port Caddy already proxies to. Caddy keeps routing the Lightning address
 paths (`/.well-known/lnurlp/*`, `/.well-known/nostr.json`, `/api/*`) to the lightning
-server, so the container only serves files. The run command above is unchanged.
+server, so the container only serves files.
 
 ## SSL / HTTPS
 
-SSL is handled automatically by **Caddy**. No manual cert management is required on the Next.js container.
+SSL is handled automatically by **Caddy**. No manual cert management is required on the web container.
 
 ---
 
