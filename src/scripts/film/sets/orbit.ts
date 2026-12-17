@@ -898,6 +898,7 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
   foot.visible = false;
   scene.add(foot);
   let vtex: THREE.VideoTexture | null = null;
+  let poster: THREE.Texture | null = null;
   vidSmall = tier === 'low';
 
   // ---- per-frame state
@@ -1013,10 +1014,21 @@ export function createOrbit(renderer: THREE.WebGLRenderer, quality: SetQuality):
         vtex.magFilter = THREE.LinearFilter;
         vtex.generateMipmaps = false;
         fU.uVid.value = vtex;
+        // A still of the footage's first frame shows until the video has frames of its own, and
+        // stays when a browser holds the video back (Low Power Mode on an iPhone, data savers).
+        new THREE.TextureLoader().load('video/olb-poster.jpg', (t) => {
+          t.colorSpace = THREE.SRGBColorSpace;
+          t.minFilter = THREE.LinearFilter;
+          t.magFilter = THREE.LinearFilter;
+          t.generateMipmaps = false;
+          poster = t;
+        });
       }
       if (vtex && isStill() && vid && vid.readyState >= 2) vtex.needsUpdate = true;
       const fOn = footageOn(c);
-      const on = fOn * (vidFrame ? 1 : 0);
+      const shown = vidFrame ? vtex : poster;
+      if (shown && fU.uVid.value !== shown) fU.uVid.value = shown;
+      const on = fOn * (shown ? 1 : 0);
       foot.visible = fOn > 0.001;
       fU.uOn.value = on;
       const dist = camera.position.length();
