@@ -27,6 +27,13 @@ const HOLD: Record<number, number> = { 5: 5200, 7: 3200 };
 // the lightning (4), the climb to space (5), the dive and the build (6), the island turning
 // into the pan (7), the halo into the sun (8), and the dissolves into the pillar worlds.
 const WEIGHT = [1, 1, 1, 1, 1.2, 1.5, 1.5, 1.25, 1.2, 1.1, 1.15, 1.1];
+// Stretches of film he asked to watch for longer (round 6): [from, to, times as long]. The
+// pace elsewhere is unchanged; a trip through one of these just takes longer.
+const LINGER: Array<[number, number, number]> = [
+  [4.66, 4.95, 3.2], // the Earth zoom-out: over the clouds, the horizon curves, the whole globe
+  [5.6, 5.97, 2.2], // the Atoll's construction time-lapse
+  [9.36, 9.64, 3], // out of the sea into the roots
+];
 // Share of a trip spent speeding up, and again slowing down; the rest is an even cruise.
 const RAMP = 0.22;
 const HINT_KEY = 'ib:swipe-hint';
@@ -55,6 +62,25 @@ function cruise(t: number) {
   return v * (t - RAMP / 2);
 }
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+/** Watching time for film position u: one per unit of film, more inside the LINGER stretches. */
+function filmTime(u: number) {
+  let t = u;
+  for (const [a, b, f] of LINGER) t += (f - 1) * clamp(u - a, 0, b - a);
+  return t;
+}
+/** The film position at watching time t (the inverse of filmTime). */
+function filmPos(t: number) {
+  let extra = 0;
+  for (const [a, b, f] of LINGER) {
+    const ta = a + extra;
+    if (t <= ta) break;
+    const tb = ta + f * (b - a);
+    if (t < tb) return a + (t - ta) / f;
+    extra += (f - 1) * (b - a);
+  }
+  return t - extra;
+}
 
 function stored(kind: 'local' | 'session', key: string, value?: string): string | null {
   try {
@@ -126,7 +152,9 @@ export function initNav(hooks: NavHooks) {
     return a[i] + (u - i) * (a[i + 1] - a[i]);
   }
 
-  function travel(k: number, ms: number, done?: () => void): boolean {
+  /** Scroll to scene k in about ms (more when the trip passes a LINGER stretch, unless
+   *  linger is off, as for long jumps). */
+  function travel(k: number, ms: number, done?: () => void, linger = true): boolean {
     stopTween();
     const to = sceneY(k);
     if (Math.abs(to - scrollY) < 2) {
@@ -141,10 +169,15 @@ export function initNav(hooks: NavHooks) {
     heading = k;
     const u0 = uAt(scrollY);
     const u1 = uAt(to);
+    const w0 = linger ? filmTime(u0) : u0;
+    const w1 = linger ? filmTime(u1) : u1;
+    const span = Math.abs(u1 - u0);
+    const total = span > 1e-6 ? (ms * Math.abs(w1 - w0)) / span : ms;
     const t0 = performance.now();
     const frame = (now: number) => {
-      const t = Math.min(1, (now - t0) / ms);
-      scrollTo({ top: t < 1 ? yAt(u0 + (u1 - u0) * cruise(t)) : to, behavior: 'instant' });
+      const t = Math.min(1, (now - t0) / total);
+      const w = w0 + (w1 - w0) * cruise(t);
+      scrollTo({ top: t < 1 ? yAt(linger ? filmPos(w) : w) : to, behavior: 'instant' });
       if (t < 1) {
         raf = requestAnimationFrame(frame);
       } else {
@@ -163,7 +196,7 @@ export function initNav(hooks: NavHooks) {
     const dist = Math.abs(k - here());
     // Half the speed of round 3 (owner, round 4); round 5 adds the even pace and the weights.
     const ms = dist <= 1.2 ? 2200 * WEIGHT[Math.max(k, Math.ceil(here() - 0.01))] : 2200 + 2600 * clamp((dist - 1) / 4, 0, 1);
-    return travel(k, ms);
+    return travel(k, ms, undefined, dist <= 1.2);
   }
 
   /** One scene forward or back from `aim` (the scene a tween was heading for), or from here.

@@ -91,3 +91,6 @@ paths still work:
 
 As of 2026-12-16 the domain is answered by the droplet (`via: Caddy`,
 `x-powered-by: Next.js`), so the release step decides which path serves it.
+
+Newsletter sign-ups use beehiiv's embedded form (an iframe from `subscribe-forms.beehiiv.com`),
+so neither path needs a beehiiv key, a Pages secret or a Caddy rule for them.

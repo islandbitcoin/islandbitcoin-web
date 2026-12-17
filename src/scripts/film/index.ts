@@ -702,8 +702,9 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     if (!still) time += reduced ? dt * 0.35 : dt;
-    render(dt);
     frameCount++;
+    // Resolution steps come before the frame is drawn: resizing the canvas clears it, and a
+    // resize after the draw put one empty frame on screen (round 6, the blank frame he saw).
     if (!still && frameCount > 40) {
       if (dt > 1 / 40) slowFrames++;
       else if (dt < 1 / 57) fastFrames++;
@@ -723,6 +724,7 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
         resize();
       }
     }
+    render(dt);
   }
 
   // Compile everything up front so the first scroll never stutters.
@@ -793,7 +795,10 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     setTarget(v: number) {
       target = v;
     },
-    resize,
+    resize() {
+      resize();
+      if (running) render(0);
+    },
     destroy() {
       running = false;
       cancelAnimationFrame(raf);

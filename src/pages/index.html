@@ -177,18 +177,10 @@
     <div class="ch__stage">
       <div class="copy copy--center" data-copy>
         <h2 class="label">Get updates</h2>
-        <p class="display" data-split>Get our monthly dispatch on Bitcoin adoption across the Caribbean.</p>
-        <form class="sub" action="/subscribe" method="post" data-sub novalidate>
-          <div class="sub__box">
-            <button class="sub__open btn btn--gold btn--lg" type="button" aria-controls="sub-email" aria-expanded="false">Subscribe</button>
-            <label class="sr-only" for="sub-email">Email address</label>
-            <input class="sub__email" id="sub-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="Your email address" maxlength="254" required>
-            <input class="sub__hp" name="company" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
-            <button class="sub__go" type="submit" aria-label="Subscribe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6.5 18.5 12 13 17.5"/></svg></button>
-            <span class="sub__done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5 10 17.5 19 7"/></svg>Thank you</span>
-          </div>
-          <p class="sub__note" role="status" aria-live="polite"></p>
-        </form>
+        <p class="display" data-split>Get our dispatch on Bitcoin adoption across the Caribbean.</p>
+        <div class="sub">
+          <a class="btn btn--gold btn--lg" href="https://subscribe-forms.beehiiv.com/091a2688-13dd-4e42-af26-397684e59816" target="_blank" rel="noopener" aria-haspopup="dialog" data-sub-open>Subscribe</a>
+        </div>
         <div class="press">
           <h3 class="press__title">In the press</h3>
           <ul class="press__grid">
@@ -203,6 +195,13 @@
       </div>
     </div>
   </section>
+  <!-- beehiiv sign-up sheet: outside the chapters, whose words fade in and out with the film -->
+  <dialog class="subsheet" aria-label="Subscribe to the Island Bitcoin newsletter" data-subsheet>
+    <div class="subsheet__card">
+      <iframe title="Island Bitcoin newsletter sign-up" scrolling="no"></iframe>
+      <button class="subsheet__close" type="button" aria-label="Close" autofocus data-sub-close><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
+    </div>
+  </dialog>
 </main>
 
 <!--#include footer -->

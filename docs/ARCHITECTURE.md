@@ -86,7 +86,7 @@ and API paths to the lightning server. See DEPLOYMENT.md.
 - `film/sets/roots.ts`: Foundation. The island in cutaway: a village above, layered earth below, and a gold root network that lights homes, gardens and boats, with pulses running both ways. Replaces the bowls of round 3.
 - `film/sets/kit.ts`: one high-definition coconut palm (`coconutPalm`, `palmMaterials`) for the island, Energy and Foundation; `island.ts` grows a leaf-card broadleaf jungle.
 - `film/sets/solar.ts`: wind turbines among the palms; the opening shot carries the panyard's ring of light into a 22 degree halo round the sun. `film/sets/undersea.ts`: a humpback passes over the cables.
-- `scripts/subscribe.ts` and `functions/[[path]].js`: the inline subscribe form posts to `POST /subscribe`, which adds the address with the beehiiv API (secrets `BEEHIIV_API_KEY`, `BEEHIIV_PUBLICATION_ID`).
+- `scripts/subscribe.ts`: until round 6 the inline form posted to `POST /subscribe` and the beehiiv API. Round 6 replaced both with beehiiv's embedded form (below).
 - `scripts/nav.ts`: scene travel takes 2.2 s for one scene, up to 4.8 s for a long jump.
 
 ## Round 5 additions
@@ -101,3 +101,11 @@ and API paths to the lightning server. See DEPLOYMENT.md.
 - **Chapter links** (`nav.ts`): the top bar's and the menu's links to a scene travel like the chapter rail, so they land on the scene and play the film on the way; left to the browser they landed at the top of a section, part way into the transition before its scene. Cmd- and Ctrl-clicks keep the browser's behaviour.
 - **Climb haze** (`ocean.ts`, `index.ts`): during the climb to orbit only (c 4.5 to 4.78), the sea seen steeply from above takes the horizon colour averaged round the compass and stays inside the haze, so the patch straight below never shows as a dark spot.
 - **Depth of field** (`post.ts`): interleaved gradient noise for the gather's start angles plus a five-tap tent in the resolve pass.
+
+## Round 6 additions
+
+- **Lingering stretches** (`nav.ts`, `LINGER`): play and the arrows travel in watching time, so three stretches take longer without changing the pace elsewhere: the Earth zoom-out (c 4.66 to 4.95, 3.2 times), the Atoll's construction (5.6 to 5.97, 2.2 times) and the way out of the sea into the roots (9.36 to 9.64, 3 times). Long jumps (the top links, Home and End) skip it.
+- **No empty frame on a resolution step** (`film/index.ts`): the frame-rate guard changes the render scale before the frame is drawn. Resizing the canvas clears it, and the old order (draw, then resize) put one empty frame on screen at each step. `film.resize()` also draws at once.
+- **Sign-up** (`scripts/subscribe.ts`, `index.html`): the Subscribe button opens beehiiv's own embedded form (`subscribe-forms.beehiiv.com/<form id>`, the form the old site linked to) in a `<dialog>` sheet. The iframe loads only when the sheet opens; without script the button opens the form in a new tab. The site holds no beehiiv key, and `functions/[[path]].js` no longer handles `/subscribe`. The form's words and colours are set in beehiiv's form editor.
+- **Stat labels** (`site.css`): the Flash stats' labels at 16 to 20 px (15.5 px on phones, side by side); the One Love labels at 14 to 17 px (12.5 px on phones).
+
