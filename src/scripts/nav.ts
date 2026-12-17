@@ -36,7 +36,8 @@ const LINGER: Array<[number, number, number]> = [
 ];
 // Share of a trip spent speeding up, and again slowing down; the rest is an even cruise.
 const RAMP = 0.22;
-const HINT_KEY = 'ib:swipe-hint';
+// The opening shot holds this long after Play before the film moves on, so it can breathe.
+const OPENING_HOLD = 3800;
 const SOUND_KEY = 'ib:sound';
 
 const ICONS = {
@@ -116,6 +117,29 @@ export function initNav(hooks: NavHooks) {
   const inDock = (t: EventTarget | null) => t instanceof Node && dock.contains(t);
   const menuOpen = () => html.style.overflow === 'hidden';
 
+  // ---- the title screen (round 6): the film waits on the opening shot with the wordmark and one
+  // Play film button. The button goes for good once the film moves; a later pause leaves it gone.
+  const titleBtn = document.querySelector<HTMLButtonElement>('[data-film-play]');
+  let titled = !!titleBtn && hooks.cAt(scrollY) < 0.05 && (!location.hash || location.hash === '#dawn');
+  html.classList.toggle('is-title', titled);
+  function endTitle() {
+    if (!titled) return;
+    titled = false;
+    html.classList.remove('is-title');
+  }
+
+  // ---- the header fades while the film plays and comes back on a pause, a tap, the mouse or a key
+  let chromeTimer = 0;
+  function reveal() {
+    html.classList.add('is-chrome');
+    clearTimeout(chromeTimer);
+    const hide = () => {
+      if (menuOpen()) chromeTimer = window.setTimeout(hide, 1500);
+      else html.classList.remove('is-chrome');
+    };
+    chromeTimer = window.setTimeout(hide, 2600);
+  }
+
   // ---- travel
   let raf = 0;
   let heading = -1; // the scene a running tween is heading for
@@ -167,6 +191,7 @@ export function initNav(hooks: NavHooks) {
       return true;
     }
     heading = k;
+    endTitle();
     const u0 = uAt(scrollY);
     const u1 = uAt(to);
     const w0 = linger ? filmTime(u0) : u0;
@@ -213,6 +238,8 @@ export function initNav(hooks: NavHooks) {
   function setPlaying(on: boolean) {
     playing = on;
     playBtn.setAttribute('aria-pressed', String(on));
+    html.classList.toggle('is-playing', on);
+    if (on) reveal();
     clearTimeout(holdTimer);
     if (!on) stopTween();
   }
@@ -230,8 +257,11 @@ export function initNav(hooks: NavHooks) {
   }
   function play() {
     if (here() >= last - 0.05) scrollTo({ top: 0, behavior: 'instant' });
+    endTitle();
     setPlaying(true);
-    advance();
+    // From the top, the opening shot holds first; the opening line fades in where the button was.
+    if (here() < 0.05) holdTimer = window.setTimeout(advance, reduced ? 0 : OPENING_HOLD);
+    else advance();
   }
 
   /** Any input from the visitor takes over from a tween or from play. */
@@ -251,6 +281,31 @@ export function initNav(hooks: NavHooks) {
     step(1, aim);
   });
   playBtn.addEventListener('click', () => (playing ? setPlaying(false) : play()));
+  // The title's Play film also turns the sound on, unless the visitor turned it off earlier.
+  titleBtn?.addEventListener('click', () => {
+    if (stored('session', SOUND_KEY) !== '0') setSound(true);
+    play();
+  });
+  addEventListener(
+    'scroll',
+    () => {
+      if (titled && scrollY > 30) endTitle();
+    },
+    { passive: true },
+  );
+  addEventListener('keydown', reveal);
+  let mx = -1;
+  let my = -1;
+  addEventListener(
+    'pointermove',
+    (e) => {
+      if (e.pointerType !== 'mouse') return;
+      if (mx >= 0 && Math.abs(e.clientX - mx) + Math.abs(e.clientY - my) > 6) reveal();
+      mx = e.clientX;
+      my = e.clientY;
+    },
+    { passive: true },
+  );
 
   // ---- input
   addEventListener('wheel', interrupt, { passive: true });
@@ -258,6 +313,7 @@ export function initNav(hooks: NavHooks) {
     'pointerdown',
     (e) => {
       if (e.pointerType !== 'touch' && !inDock(e.target)) interrupt();
+      else if (e.pointerType === 'touch') reveal();
     },
     { passive: true },
   );
@@ -285,20 +341,33 @@ export function initNav(hooks: NavHooks) {
   let sy = 0;
   let swipeAim = -1;
   let tracking = false;
+  let touchMoved = false;
   addEventListener(
     'touchstart',
     (e) => {
-      hideHint();
       if (inDock(e.target)) {
         tracking = false;
         return;
       }
       swipeAim = heading;
-      interrupt();
+      // A tap only brings the header back (the pointerdown handler); a drag, a swipe or a
+      // second finger takes over from play.
+      touchMoved = false;
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
       tracking = e.touches.length === 1 && !menuOpen();
-      if (tracking) {
-        sx = e.touches[0].clientX;
-        sy = e.touches[0].clientY;
+      if (e.touches.length > 1) interrupt();
+    },
+    { passive: true },
+  );
+  addEventListener(
+    'touchmove',
+    (e) => {
+      if (touchMoved || inDock(e.target)) return;
+      const t = e.touches[0];
+      if (Math.abs(t.clientX - sx) + Math.abs(t.clientY - sy) > 10) {
+        touchMoved = true;
+        interrupt();
       }
     },
     { passive: true },
@@ -340,38 +409,6 @@ export function initNav(hooks: NavHooks) {
       go(k);
     });
   });
-
-  // ---- one-time swipe hint on touch screens
-  let hint: HTMLElement | null = null;
-  function hideHint() {
-    hint?.classList.remove('is-on');
-    html.classList.remove('is-hinting');
-  }
-  if (matchMedia('(pointer: coarse)').matches && !stored('local', HINT_KEY)) {
-    const show = () => {
-      if (hint) return;
-      stored('local', HINT_KEY, '1');
-      hint = document.createElement('div');
-      hint.className = 'swipe-hint';
-      hint.setAttribute('aria-hidden', 'true');
-      hint.innerHTML = `${ICONS.chevron}<span>Swipe</span>`;
-      document.body.append(hint);
-      html.classList.add('is-hinting');
-      requestAnimationFrame(() => requestAnimationFrame(() => hint?.classList.add('is-on')));
-      window.setTimeout(hideHint, 3200);
-      window.setTimeout(() => hint?.remove(), 4400);
-    };
-    let armed = false;
-    const whenReady = () => {
-      if (armed || !html.classList.contains('is-ready')) return;
-      armed = true;
-      observer.disconnect();
-      window.setTimeout(show, 2600);
-    };
-    const observer = new MutationObserver(whenReady);
-    observer.observe(html, { attributes: true, attributeFilter: ['class'] });
-    whenReady();
-  }
 
   // ---- sound, loaded only once the visitor turns it on
   let sound: SoundApi | null = null;
