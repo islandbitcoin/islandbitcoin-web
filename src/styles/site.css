@@ -14,7 +14,7 @@
   --ink-2: #0e0b2a;
   --cream: #faf3db;
   --cream-2: rgba(250, 243, 219, 0.76);
-  --cream-3: rgba(250, 243, 219, 0.5);
+  --cream-3: rgba(250, 243, 219, 0.64);
   --gold: #ffb511;
   --gold-2: #ffd98a;
   --sky: #66b6e0;
@@ -35,7 +35,6 @@ html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  scroll-behavior: smooth;
   -webkit-tap-highlight-color: transparent;
 }
 body { margin: 0; overflow-x: clip; min-height: 100vh; }
@@ -91,14 +90,20 @@ h1, h2, h3 { margin: 0; font-weight: inherit; }
 .bar__chapters .i-close, .bar__chapters[aria-expanded='true'] .i-list { display: none; }
 .bar__chapters[aria-expanded='true'] .i-close { display: inline; }
 
+/* From tablets up the logo starts where the words start, and Chapters ends over the control. */
+@media (min-width: 761px) {
+  .bar { width: calc(100% - 2 * var(--pad)); padding: 0; }
+}
+
 @media (max-width: 520px) {
   .bar { gap: 12px; padding-left: 14px; }
   .bar__logo img { height: 23px; }
 }
 
+/* The Chapters panel: every scene with its picture and its hour. */
 .menu {
-  position: fixed; inset: 0; z-index: 45; display: grid; align-content: center;
-  padding: 90px var(--pad) 40px;
+  position: fixed; inset: 0; z-index: 45; display: grid; align-items: safe center;
+  padding: calc(var(--bar) + 16px) var(--pad) max(28px, env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain;
   background: radial-gradient(120% 80% at 50% 0%, rgba(127, 66, 161, 0.35), transparent 60%), rgba(7, 6, 26, 0.92);
   -webkit-backdrop-filter: blur(24px);
   backdrop-filter: blur(24px);
@@ -107,24 +112,28 @@ h1, h2, h3 { margin: 0; font-weight: inherit; }
 .menu.is-open { opacity: 1; }
 /* The display above would otherwise beat the hidden attribute and leave an invisible layer over every link. */
 .menu[hidden] { display: none; }
-.menu nav { display: grid; gap: 4px; }
+.menu nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; width: 100%; max-width: 1500px; margin-inline: auto; }
 .menu a {
-  display: flex; align-items: baseline; gap: 16px; text-decoration: none;
-  font-size: clamp(28px, 8vw, 44px); font-weight: 620; letter-spacing: -0.035em; padding: 8px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  display: grid; grid-template-columns: 1fr; gap: 3px; align-content: start; text-decoration: none; border-radius: 14px;
   transform: translateY(18px); opacity: 0; transition: transform 0.7s var(--ease), opacity 0.7s var(--ease);
 }
 .menu.is-open a { transform: none; opacity: 1; }
-.menu.is-open a:nth-child(2) { transition-delay: 40ms; }
-.menu.is-open a:nth-child(3) { transition-delay: 80ms; }
-.menu.is-open a:nth-child(4) { transition-delay: 120ms; }
-.menu.is-open a:nth-child(5) { transition-delay: 160ms; }
-.menu.is-open a:nth-child(6) { transition-delay: 200ms; }
-.menu.is-open a:nth-child(7) { transition-delay: 240ms; }
-.menu small {
-  flex: none; width: 74px; font-size: 11px; font-weight: 600; letter-spacing: 0.12em;
-  color: var(--gold); font-variant-numeric: tabular-nums; text-transform: uppercase;
+.menu a:nth-child(n + 3) { transition-delay: 40ms; }
+.menu a:nth-child(n + 5) { transition-delay: 80ms; }
+.menu a:nth-child(n + 7) { transition-delay: 120ms; }
+.menu a:nth-child(n + 9) { transition-delay: 160ms; }
+.menu img {
+  width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; margin-bottom: 7px; background: var(--ink-2);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 14px 34px rgba(0, 0, 0, 0.35);
+  transition: box-shadow 0.35s var(--ease), filter 0.35s var(--ease);
 }
+.menu a:hover img { box-shadow: 0 0 0 2px var(--gold-2), 0 18px 44px rgba(0, 0, 0, 0.5); filter: brightness(1.12); }
+.menu small { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; color: var(--gold); font-variant-numeric: tabular-nums; }
+.menu b { font-size: clamp(16px, 1.5vw, 22px); font-weight: 620; line-height: 1.2; letter-spacing: -0.02em; }
+.menu a[aria-current] img { box-shadow: 0 0 0 2px var(--gold), 0 0 34px rgba(255, 181, 17, 0.28); }
+.menu a[aria-current] small::after { content: 'You are here'; margin-left: 9px; letter-spacing: 0; color: var(--cream-2); }
+@media (min-width: 700px) { .menu nav { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px 20px; } }
+@media (min-width: 1000px) { .menu nav { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 40px 22px; } }
 
 /* ------------------------------------------------------------------ buttons */
 
@@ -177,27 +186,27 @@ h1, h2, h3 { margin: 0; font-weight: inherit; }
    Only the current chapter's still is requested. */
 .film__still { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 0; transition: opacity 1.1s ease; }
 .no-film .film__still.is-on { opacity: 1; }
-.no-film .film__still[data-still='dawn'].is-on { background-image: url('../stills/dawn-wide.jpg'); }
-.no-film .film__still[data-still='mission'].is-on { background-image: url('../stills/mission-wide.jpg'); }
-.no-film .film__still[data-still='flash'].is-on { background-image: url('../stills/flash-wide.jpg'); }
-.no-film .film__still[data-still='film'].is-on { background-image: url('../stills/film-wide.jpg'); }
-.no-film .film__still[data-still='atoll'].is-on { background-image: url('../stills/atoll-wide.jpg'); }
-.no-film .film__still[data-still='pillars'].is-on { background-image: url('../stills/pillars-wide.jpg'); }
-.no-film .film__still[data-still='foundation'].is-on { background-image: url('../stills/foundation-wide.jpg'); }
-.no-film .film__still[data-still='rails'].is-on { background-image: url('../stills/rails-wide.jpg'); }
-.no-film .film__still[data-still='energy'].is-on { background-image: url('../stills/energy-wide.jpg'); }
-.no-film .film__still[data-still='updates'].is-on { background-image: url('../stills/updates-wide.jpg'); }
+.no-film .film__still[data-still='dawn'].is-on { background-image: url('../stills/dawn-wide.webp'); }
+.no-film .film__still[data-still='mission'].is-on { background-image: url('../stills/mission-wide.webp'); }
+.no-film .film__still[data-still='flash'].is-on { background-image: url('../stills/flash-wide.webp'); }
+.no-film .film__still[data-still='film'].is-on { background-image: url('../stills/film-wide.webp'); }
+.no-film .film__still[data-still='atoll'].is-on { background-image: url('../stills/atoll-wide.webp'); }
+.no-film .film__still[data-still='pillars'].is-on { background-image: url('../stills/pillars-wide.webp'); }
+.no-film .film__still[data-still='foundation'].is-on { background-image: url('../stills/foundation-wide.webp'); }
+.no-film .film__still[data-still='rails'].is-on { background-image: url('../stills/rails-wide.webp'); }
+.no-film .film__still[data-still='energy'].is-on { background-image: url('../stills/energy-wide.webp'); }
+.no-film .film__still[data-still='updates'].is-on { background-image: url('../stills/updates-wide.webp'); }
 @media (orientation: portrait) {
-  .no-film .film__still[data-still='dawn'].is-on { background-image: url('../stills/dawn-tall.jpg'); }
-  .no-film .film__still[data-still='mission'].is-on { background-image: url('../stills/mission-tall.jpg'); }
-  .no-film .film__still[data-still='flash'].is-on { background-image: url('../stills/flash-tall.jpg'); }
-  .no-film .film__still[data-still='film'].is-on { background-image: url('../stills/film-tall.jpg'); }
-  .no-film .film__still[data-still='atoll'].is-on { background-image: url('../stills/atoll-tall.jpg'); }
-  .no-film .film__still[data-still='pillars'].is-on { background-image: url('../stills/pillars-tall.jpg'); }
-  .no-film .film__still[data-still='foundation'].is-on { background-image: url('../stills/foundation-tall.jpg'); }
-  .no-film .film__still[data-still='rails'].is-on { background-image: url('../stills/rails-tall.jpg'); }
-  .no-film .film__still[data-still='energy'].is-on { background-image: url('../stills/energy-tall.jpg'); }
-  .no-film .film__still[data-still='updates'].is-on { background-image: url('../stills/updates-tall.jpg'); }
+  .no-film .film__still[data-still='dawn'].is-on { background-image: url('../stills/dawn-tall.webp'); }
+  .no-film .film__still[data-still='mission'].is-on { background-image: url('../stills/mission-tall.webp'); }
+  .no-film .film__still[data-still='flash'].is-on { background-image: url('../stills/flash-tall.webp'); }
+  .no-film .film__still[data-still='film'].is-on { background-image: url('../stills/film-tall.webp'); }
+  .no-film .film__still[data-still='atoll'].is-on { background-image: url('../stills/atoll-tall.webp'); }
+  .no-film .film__still[data-still='pillars'].is-on { background-image: url('../stills/pillars-tall.webp'); }
+  .no-film .film__still[data-still='foundation'].is-on { background-image: url('../stills/foundation-tall.webp'); }
+  .no-film .film__still[data-still='rails'].is-on { background-image: url('../stills/rails-tall.webp'); }
+  .no-film .film__still[data-still='energy'].is-on { background-image: url('../stills/energy-tall.webp'); }
+  .no-film .film__still[data-still='updates'].is-on { background-image: url('../stills/updates-tall.webp'); }
 }
 /* The stills carry the Atoll stack without its labels' positions, so the legend style is used. */
 .no-film .callouts {
@@ -207,13 +216,13 @@ h1, h2, h3 { margin: 0; font-weight: inherit; }
 .no-film .callouts li::before { margin: 0 8px 0 0; width: 8px; height: 8px; background: var(--tint); }
 .no-film .callouts li span::before { display: none; }
 .is-film .film__fallback { opacity: 0; }
-.page .backdrop { --still: url('../stills/backdrop.jpg'); }
+.page .backdrop { --still: url('../stills/updates-wide.webp'); }
 .film__scrim {
   position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(180deg, rgba(7, 6, 26, 0) 50%, rgba(7, 6, 26, 0.5) 100%);
 }
 @media (min-width: 900px) {
-  .film__scrim { background: linear-gradient(90deg, rgba(7, 6, 26, 0.42) 0%, rgba(7, 6, 26, 0.1) 42%, rgba(7, 6, 26, 0) 60%); }
+  .film__scrim { background: linear-gradient(90deg, rgba(7, 6, 26, 0.6) 0%, rgba(7, 6, 26, 0.44) 24%, rgba(7, 6, 26, 0.16) 44%, rgba(7, 6, 26, 0) 60%); }
 }
 body[data-chapter='dawn'] .film__scrim,
 body[data-chapter='film'] .film__scrim,
@@ -243,6 +252,9 @@ body[data-chapter='updates'] .film__scrim { opacity: 0.4; }
 /* ------------------------------------------------------------------ chapters */
 
 main { position: relative; z-index: 2; }
+/* A link to a chapter lands on its scene (--at of the way through, as ANCHORS has it in
+   film/timeline.ts), where its words are up. The section's top is part way into the move there. */
+.ch { scroll-margin-top: calc(var(--at, 0) * (var(--len) - 100) * -1vh); scroll-margin-top: calc(var(--at, 0) * (var(--len) - 100) * -1svh); }
 .ch { position: relative; height: calc(var(--len) * 1vh); height: calc(var(--len) * 1svh); }
 .ch__stage {
   position: sticky; top: 0; height: 100vh; height: 100svh; display: grid;
@@ -253,7 +265,7 @@ main { position: relative; z-index: 2; }
 
 .copy { align-self: end; max-width: 35rem; position: relative; }
 @media (min-width: 900px) {
-  .copy { align-self: center; max-width: 41rem; }
+  .copy { align-self: center; max-width: min(41rem, 43vw); }
 }
 .copy--hero { align-self: start; justify-self: center; text-align: center; max-width: min(94vw, 62rem); margin-top: 2vh; }
 .copy--center { justify-self: center; align-self: center; text-align: center; max-width: 46rem; }
@@ -287,7 +299,7 @@ html:not(.is-title) .title__play { opacity: 0; transform: scale(0.94); visibilit
 .label--quiet { color: var(--cream-3); }
 
 .display {
-  margin-top: 16px; font-size: clamp(31px, 4.5vw, 66px); line-height: 1.03; letter-spacing: -0.038em;
+  margin-top: 16px; font-size: clamp(31px, 4vw, 66px); line-height: 1.05; letter-spacing: -0.038em;
   font-weight: 640; color: var(--cream); text-wrap: balance;
   text-shadow: 0 2px 40px rgba(6, 4, 24, 0.45);
 }
@@ -436,7 +448,7 @@ body[data-chapter='energy'] .film__scrim { opacity: 0.25; }
 .js .copy--credits.is-in::before, html:not(.js) .copy--credits::before { opacity: 1; }
 .js .copy--credits.is-out::before { opacity: 0; }
 .credits { margin: clamp(16px, 2.6vh, 26px) 0 0; display: grid; gap: 9px; }
-.credits div { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: baseline; }
+.credits div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(14px, 1.6vw, 20px); align-items: baseline; }
 .credits dt { text-align: right; font-size: 11.5px; font-weight: 650; letter-spacing: 0.2em; text-transform: uppercase; color: var(--cream-3); }
 .credits dd { margin: 0; text-align: left; font-size: clamp(16px, 1.3vw, 18px); font-weight: 560; }
 .credits a, .credits__fine a { color: var(--cream); text-decoration: none; border-bottom: 1px solid rgba(255, 214, 128, 0.4); transition: color 0.2s, border-color 0.2s; }
@@ -450,6 +462,25 @@ body[data-chapter='energy'] .film__scrim { opacity: 0.25; }
 .copy--credits .press__card span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 .copy--credits .press__logo { width: clamp(84px, 9vw, 112px); height: 34px; }
 .credits__updates { margin: clamp(20px, 3.4vh, 34px) 0 0; }
+.credits__updates span { display: block; margin-top: 12px; font-size: 14px; color: var(--cream-2); }
+/* Wide screens: the credits stand to the left, and the island and its four beams have the rest. */
+@media (min-width: 1000px) and (orientation: landscape) {
+  .ch--updates .copy--credits { justify-self: start; max-width: min(37rem, 45vw); }
+  .no-film [data-chapter='updates'] .film__fallback { opacity: 0; }
+  .no-film .film__still[data-still='updates'] {
+    transform: translateX(21%);
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 24%); mask-image: linear-gradient(90deg, transparent, #000 24%);
+  }
+}
+/* What each logo links to, on hover and on keyboard focus. */
+@media (hover: hover) and (min-width: 761px) {
+  .copy--credits .press__card:is(:hover, :focus-visible) { z-index: 2; }
+  .copy--credits .press__card:is(:hover, :focus-visible) span {
+    width: max-content; height: auto; max-width: 250px; overflow: visible; clip: auto; white-space: normal;
+    left: 50%; top: calc(100% + 4px); transform: translateX(-50%); padding: 8px 12px; border-radius: 10px;
+    background: #17132f; color: var(--cream); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 12px 30px rgba(0, 0, 0, 0.5);
+  }
+}
 .credits__fine { margin: clamp(16px, 2.6vh, 26px) auto 0; max-width: 56ch; font-size: 12px; line-height: 1.55; color: var(--cream-3); }
 .press { margin-top: clamp(30px, 5.4vh, 52px); }
 .press__title {
@@ -501,7 +532,7 @@ body[data-chapter='energy'] .film__scrim { opacity: 0.25; }
   content: ''; position: absolute; left: 0; right: 0; top: 50%; height: var(--h, 30px); translate: 0 -50%;
   background:
     linear-gradient(112deg, transparent 36%, rgba(255, 255, 255, 0.35) 44%, rgba(255, 255, 255, 0.98) 49%, rgba(255, 236, 200, 0.9) 51%, rgba(255, 255, 255, 0.35) 56%, transparent 64%) no-repeat,
-    linear-gradient(180deg, #ffffff 0%, #eef0f5 26%, #a9aebb 46%, #6c7180 52%, #b9bfca 64%, #f2f4f8 84%, #ffffff 100%);
+    linear-gradient(180deg, #ffffff 0%, #eef0f5 26%, #d3d7df 46%, #aeb4c1 54%, #ced2db 66%, #f2f4f8 84%, #ffffff 100%);
   background-size: 300% 100%, 100% 100%;
   background-position: 150% 0, 0 0;
   -webkit-mask-position: center; -webkit-mask-size: contain; -webkit-mask-repeat: no-repeat;
@@ -526,7 +557,7 @@ body:not([data-chapter='updates']) .press__logo::before { animation-play-state: 
 .press__logo--breez::before { -webkit-mask-image: url('../press/breez.svg'); mask-image: url('../press/breez.svg'); }
 .press__logo--blink::before { -webkit-mask-image: url('../press/blink.svg'); mask-image: url('../press/blink.svg'); }
 .press__logo--btc::before { -webkit-mask-image: url('../press/btc.svg'); mask-image: url('../press/btc.svg'); }
-.press__logo--abc::before { -webkit-mask-image: url('../press/afrobitcoin.png'); mask-image: url('../press/afrobitcoin.png'); }
+.press__logo--abc::before { -webkit-mask-image: url('../press/afrobitcoin.webp'); mask-image: url('../press/afrobitcoin.webp'); }
 .press__logo--hrf::before { -webkit-mask-image: url('../press/hrf.svg'); mask-image: url('../press/hrf.svg'); }
 
 /* Scene control: previous, play or pause, next, and the sound toggle. Bottom centre on phones,
@@ -553,6 +584,12 @@ body:not([data-chapter='updates']) .press__logo::before { animation-play-state: 
 .scenes [data-scene-play] .icon-pause, .scenes [data-scene-play][aria-pressed='true'] .icon-play { display: none; }
 .scenes [data-scene-play][aria-pressed='true'] .icon-pause { display: block; }
 .scenes [data-scene-play][aria-pressed='true'] { color: var(--gold); }
+/* How far through the day the film is, round the play button. */
+.scenes__ring { position: absolute; inset: 1px; transform: rotate(-90deg); pointer-events: none; }
+.scenes button .scenes__ring { width: calc(100% - 2px); height: calc(100% - 2px); }
+.scenes__ring circle { fill: none; stroke: var(--gold); stroke-width: 1.8; stroke-dasharray: 1 1; stroke-dashoffset: 1; stroke-linecap: butt; }
+.scenes [data-full] .icon-shrink, .scenes [data-full][aria-pressed='true'] .icon-grow { display: none; }
+.scenes [data-full][aria-pressed='true'] .icon-shrink { display: inline; }
 .scenes__sep { width: 1px; height: 22px; margin: 0 3px; background: rgba(255, 255, 255, 0.16); }
 .scenes [data-sound] .icon-waves { opacity: 0; transition: opacity 0.3s; }
 .scenes [data-sound] .icon-mute { transition: opacity 0.3s; }
@@ -560,7 +597,7 @@ body:not([data-chapter='updates']) .press__logo::before { animation-play-state: 
 .scenes [data-sound][aria-pressed='true'] .icon-waves { opacity: 1; }
 .scenes [data-sound][aria-pressed='true'] .icon-mute { opacity: 0; }
 @media (min-width: 761px) and (orientation: landscape) {
-  .scenes { left: auto; right: 22px; bottom: calc(22px + env(safe-area-inset-bottom)); translate: none; }
+  .scenes { left: auto; right: var(--pad); bottom: calc(22px + env(safe-area-inset-bottom)); translate: none; }
   .scenes button { width: 38px; height: 38px; }
   .scenes svg { width: 16px; height: 16px; }
 }
@@ -585,10 +622,10 @@ body:not([data-chapter='updates']) .press__logo::before { animation-play-state: 
 /* The footer's clear top overlaps the last chapter; clicks pass through it to the press cards. */
 .home .foot { pointer-events: none; }
 .home .foot a { pointer-events: auto; }
-.foot__inner { max-width: 1240px; margin: 0 auto; display: grid; gap: 26px; justify-items: start; }
+.foot__inner { display: grid; gap: 26px; justify-items: start; }
 .foot__logo img { height: 30px; width: auto; }
-.foot__links { display: flex; flex-wrap: wrap; gap: 8px 22px; }
-.foot__links a { color: var(--cream-2); text-decoration: none; font-size: 14px; }
+.foot__links { display: flex; flex-wrap: wrap; gap: 4px 22px; }
+.foot__links a { color: var(--cream-2); text-decoration: none; font-size: 14px; padding: 6px 0; }
 .foot__links a:hover { color: var(--cream); }
 .foot__fine { font-size: 13px; color: var(--cream-3); }
 .foot__credit { margin-top: -18px; font-size: 12px; }
@@ -619,7 +656,7 @@ body:not([data-chapter='updates']) .press__logo::before { animation-play-state: 
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 30px 80px rgba(0, 0, 0, 0.35);
 }
 .panel > p { margin-top: 14px; color: var(--cream-2); line-height: 1.65; }
-.panel > .display { color: var(--cream); margin-top: 16px; }
+.panel > .display { color: var(--cream); margin-top: 16px; line-height: 1.1; }
 .panel .actions { margin-top: 22px; }
 .prose { color: var(--cream-2); line-height: 1.7; font-size: 16px; }
 .prose h1 { color: var(--cream); font-size: clamp(34px, 5vw, 54px); font-weight: 680; letter-spacing: -0.045em; line-height: 1.04; }

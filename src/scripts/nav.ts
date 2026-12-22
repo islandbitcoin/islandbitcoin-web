@@ -54,7 +54,8 @@ const ICONS = {
   play: '<svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path class="is-solid" d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10.1-6.4a1 1 0 0 0 0-1.7L9.53 4.75A1 1 0 0 0 8 5.6z"/></svg>',
   pause: '<svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><rect class="is-solid" x="6.5" y="5" width="4" height="14" rx="1.2"/><rect class="is-solid" x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>',
   sound: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z"/><path class="icon-waves" d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="icon-mute" d="m16 10 4 4m0-4-4 4"/></svg>',
-  chevron: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>',
+  full: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-grow" d="M5 9.5V5h4.5M19 9.5V5h-4.5M5 14.5V19h4.5M19 14.5V19h-4.5"/><path class="icon-shrink" d="M9.5 5v4.5H5M14.5 5v4.5H19M9.5 19v-4.5H5M14.5 19v-4.5H19"/></svg>',
+  ring: '<svg class="scenes__ring" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20" pathLength="1"/></svg>',
 };
 
 /** Share of the trip covered at time share t: speed rises smoothly to an even cruise, holds it,
@@ -113,15 +114,32 @@ export function initNav(hooks: NavHooks) {
   dock.setAttribute('role', 'group');
   dock.setAttribute('aria-label', 'Scenes');
   dock.innerHTML =
-    `<button type="button" data-scene-prev aria-label="Previous scene">${ICONS.prev}</button>` +
-    `<button type="button" data-scene-play aria-pressed="false" aria-label="Play the film">${ICONS.play}${ICONS.pause}</button>` +
-    `<button type="button" data-scene-next aria-label="Next scene">${ICONS.next}</button>` +
+    `<button type="button" data-scene-prev aria-label="Previous scene" title="Previous scene (left arrow)">${ICONS.prev}</button>` +
+    `<button type="button" data-scene-play aria-pressed="false" aria-label="Play the film" title="Play or pause (space)">${ICONS.ring}${ICONS.play}${ICONS.pause}</button>` +
+    `<button type="button" data-scene-next aria-label="Next scene" title="Next scene (right arrow)">${ICONS.next}</button>` +
     `<span class="scenes__sep" aria-hidden="true"></span>` +
-    `<button type="button" data-sound aria-pressed="false" aria-label="Sound">${ICONS.sound}</button>`;
+    `<button type="button" data-sound aria-pressed="false" aria-label="Sound" title="Sound (M)">${ICONS.sound}</button>` +
+    (document.fullscreenEnabled ? `<button type="button" data-full aria-pressed="false" aria-label="Full screen" title="Full screen (F)">${ICONS.full}</button>` : '');
   document.body.append(dock);
   html.classList.add('has-scenes');
   const playBtn = dock.querySelector<HTMLButtonElement>('[data-scene-play]')!;
   const soundBtn = dock.querySelector<HTMLButtonElement>('[data-sound]')!;
+  const ring = dock.querySelector<SVGCircleElement>('.scenes__ring circle')!;
+  // The ring round the play button fills as the day goes by.
+  const drawRing = () => (ring.style.strokeDashoffset = (1 - clamp(hooks.cAt(scrollY) / last, 0, 1)).toFixed(4));
+  drawRing();
+  addEventListener('scroll', drawRing, { passive: true });
+
+  // Screen readers hear which scene a key, a swipe or the control has arrived at.
+  const teller = document.createElement('p');
+  teller.className = 'sr-only';
+  teller.setAttribute('role', 'status');
+  document.body.append(teller);
+  const tell = (k: number) => {
+    const name = document.querySelector(`#${ANCHORS[k][0]} :is(h1, h2)`)?.textContent?.trim();
+    if (name && teller.textContent !== name) teller.textContent = name;
+  };
+
   const inDock = (t: EventTarget | null) => t instanceof Node && dock.contains(t);
   const menuOpen = () => html.style.overflow === 'hidden';
 
@@ -232,7 +250,7 @@ export function initNav(hooks: NavHooks) {
     const dist = Math.abs(k - here());
     // Half the speed of round 3 (owner, round 4); round 5 adds the even pace and the weights.
     const ms = dist <= 1.2 ? 2200 * WEIGHT[Math.max(k, Math.ceil(here() - 0.01))] : 2200 + 2600 * clamp((dist - 1) / 4, 0, 1);
-    return travel(k, ms, undefined, dist <= 1.2);
+    return travel(k, ms, () => tell(k), dist <= 1.2);
   }
 
   /** One scene forward or back from `aim` (the scene a tween was heading for), or from here.
@@ -246,6 +264,23 @@ export function initNav(hooks: NavHooks) {
   }
 
   // ---- play: the day as a film, scene by scene with a hold on each
+  // The screen stays on while the film plays (a phone would dim part way through).
+  let wake: WakeLockSentinel | null = null;
+  function keepAwake(on: boolean) {
+    if (!on) {
+      void wake?.release().catch(() => undefined);
+      wake = null;
+    } else if (!wake && 'wakeLock' in navigator) {
+      navigator.wakeLock.request('screen').then(
+        (w) => {
+          if (playing && !wake) wake = w;
+          else void w.release().catch(() => undefined);
+        },
+        () => undefined, // refused on low battery: the film plays all the same
+      );
+    }
+  }
+
   let waited = 0;
   function setPlaying(on: boolean) {
     playing = on;
@@ -253,6 +288,7 @@ export function initNav(hooks: NavHooks) {
     playBtn.setAttribute('aria-pressed', String(on));
     html.classList.toggle('is-playing', on);
     if (on) reveal();
+    keepAwake(on);
     clearTimeout(holdTimer);
     if (!on) stopTween();
   }
@@ -301,10 +337,16 @@ export function initNav(hooks: NavHooks) {
   });
   playBtn.addEventListener('click', () => (playing ? setPlaying(false) : play()));
   // The title's Play film also turns the sound on, unless the visitor turned it off earlier.
-  titleBtn?.addEventListener('click', () => {
-    if (stored('session', SOUND_KEY) !== '0') setSound(true);
+  function start() {
+    if (titled && stored('session', SOUND_KEY) !== '0') setSound(true);
     play();
-  });
+  }
+  titleBtn?.addEventListener('click', start);
+  /** Carry on playing from here, after a key that only changes the sound or the screen. */
+  function resume() {
+    setPlaying(true);
+    advance();
+  }
   addEventListener(
     'scroll',
     () => {
@@ -326,6 +368,21 @@ export function initNav(hooks: NavHooks) {
     { passive: true },
   );
 
+  // The Chapters panel or the sign-up sheet opening takes over from play as well.
+  addEventListener('ib:overlay', (e) => {
+    if ((e as CustomEvent<boolean>).detail) interrupt();
+  });
+
+  // ---- full screen, where the browser has it (iPhones do not)
+  const fullBtn = dock.querySelector<HTMLButtonElement>('[data-full]');
+  function toggleFull() {
+    if (!fullBtn) return;
+    const p = document.fullscreenElement ? document.exitFullscreen() : html.requestFullscreen({ navigationUI: 'hide' });
+    p.catch(() => undefined);
+  }
+  fullBtn?.addEventListener('click', toggleFull);
+  document.addEventListener('fullscreenchange', () => fullBtn?.setAttribute('aria-pressed', String(!!document.fullscreenElement)));
+
   // ---- input
   addEventListener('wheel', interrupt, { passive: true });
   addEventListener(
@@ -343,12 +400,23 @@ export function initNav(hooks: NavHooks) {
   addEventListener('keydown', (e) => {
     if (inDock(e.target) && (e.key === 'Enter' || e.key === ' ')) return;
     const aim = heading; // repeated presses keep counting from where the last one was going
+    const wasPlaying = playing;
     interrupt();
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || menuOpen()) return;
     const el = e.target instanceof HTMLElement ? e.target : null;
     if (el && (el.isContentEditable || el.closest('input, textarea, select'))) return;
     let moved = false;
-    if (e.key === 'ArrowRight' || e.key === 'PageDown') moved = step(1, aim);
+    // Space plays and pauses, unless it belongs to the button or link that has the focus.
+    if (e.key === ' ' && !el?.closest('a, button, summary, [role="button"]')) {
+      if (!e.repeat && !wasPlaying) start();
+      moved = true;
+    } else if ((e.key === 'm' || e.key === 'M') && !e.repeat) {
+      setSound(!soundOn);
+      if (wasPlaying) resume();
+    } else if ((e.key === 'f' || e.key === 'F') && !e.repeat) {
+      toggleFull();
+      if (wasPlaying) resume();
+    } else if (e.key === 'ArrowRight' || e.key === 'PageDown') moved = step(1, aim);
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') moved = step(-1, aim);
     else if (e.key === 'Home') moved = go(0);
     else if (e.key === 'End') moved = go(last);

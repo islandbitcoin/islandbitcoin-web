@@ -6,6 +6,7 @@
 // first paint), stitches HTML partials, and copies public/ as is.
 
 import * as esbuild from 'esbuild';
+import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { createReadStream, watch as fsWatch } from 'node:fs';
 import { createServer } from 'node:http';
@@ -23,6 +24,23 @@ const PAGES = [
   { src: 'terms.html', out: 'terms/index.html', root: '../', home: '../', entry: 'page' },
   { src: '404.html', out: '404.html', root: '/', home: '/', entry: 'page' },
 ];
+
+/** The Content-Security-Policy, which public/_headers and docker/security-headers.conf both send. */
+async function readPolicy() {
+  const pages = (await readFile('public/_headers', 'utf8')).match(/Content-Security-Policy: (.+)/)?.[1];
+  const nginx = (await readFile('docker/security-headers.conf', 'utf8')).match(/Content-Security-Policy "(.+)"/)?.[1];
+  if (!pages || pages !== nginx) throw new Error('The policies in public/_headers and docker/security-headers.conf differ.');
+  return pages;
+}
+
+/** A browser runs an inline script only when the policy lists its hash. */
+function checkInlineScripts(html, policy, page) {
+  for (const [, attrs, code] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
+    if (/\bsrc=|application\/ld\+json/.test(attrs)) continue;
+    const hash = `'sha256-${createHash('sha256').update(code).digest('base64')}'`;
+    if (!policy.includes(hash)) throw new Error(`${page}: an inline script is not in the Content-Security-Policy. Add ${hash}.`);
+  }
+}
 
 async function readPartials() {
   const dir = 'src/partials';
@@ -45,6 +63,7 @@ function outputsByEntry(metafile) {
 
 async function writePages(found) {
   const partials = await readPartials();
+  const policy = await readPolicy();
   for (const p of PAGES) {
     let html = await readFile(join('src/pages', p.src), 'utf8');
     html = html.replace(/<!--#include (\w+) -->/g, (_, name) => partials[name] ?? '');
@@ -58,6 +77,7 @@ async function writePages(found) {
     };
     html = html.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? '');
     if (!found.film) html = html.replace(/<link rel="modulepreload" href="">\n?/, '');
+    checkInlineScripts(html, policy, p.src);
     const target = join(OUT, p.out);
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, html);
@@ -105,7 +125,7 @@ const ctx = await esbuild.context({
   legalComments: 'none',
   logLevel: 'warning',
   // Files in public/ that the CSS points at: copied as they are, never bundled.
-  external: ['../fonts/*', '../stills/*', '../*.jpg', '../*.svg', '../*.png'],
+  external: ['../fonts/*', '../stills/*', '../*.webp', '../*.jpg', '../*.svg', '../*.png'],
   plugins: [pagesPlugin],
 });
 
@@ -124,9 +144,10 @@ if (watching) {
 }
 
 if (serve) {
+  const policy = await readPolicy();
   const types = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
-    '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.json': 'application/json',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.mp4': 'video/mp4', '.woff2': 'font/woff2', '.json': 'application/json',
     '.txt': 'text/plain', '.xml': 'application/xml', '.map': 'application/json', '.ico': 'image/x-icon',
   };
   createServer(async (req, res) => {
@@ -143,6 +164,7 @@ if (serve) {
     }
     res.setHeader('Content-Type', types[extname(file)] || 'application/octet-stream');
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Security-Policy', policy); // the live policy, so a block shows up here first
     createReadStream(file).pipe(res);
   }).listen(PORT, () => console.log(`[serve] http://localhost:${PORT}`));
 }

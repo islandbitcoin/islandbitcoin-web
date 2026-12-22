@@ -111,3 +111,11 @@ As of 2026-12-16 the domain is answered by the droplet (`via: Caddy`,
 
 Newsletter sign-ups use beehiiv's embedded form (an iframe from `subscribe-forms.beehiiv.com`),
 so neither path needs a beehiiv key, a Pages secret or a Caddy rule for them.
+
+## Security headers
+
+Both paths send the same headers, a Content-Security-Policy among them: `public/_headers`
+on Cloudflare Pages, `docker/security-headers.conf` on the droplet. The build stops if the
+two policies differ, or if a page has an inline script the policy does not list. `npm run dev`
+sends the policy too, so anything it blocks shows in the console before a release. A new
+outside script, frame or API needs its host added to both files.
