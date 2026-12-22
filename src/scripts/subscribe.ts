@@ -3,6 +3,8 @@
 // it, and the form loads from beehiiv only when a visitor opens the sheet. Without script the
 // button opens the same form in a new tab.
 
+import { overlay } from './chrome';
+
 export function initSubscribe() {
   const open = document.querySelector<HTMLAnchorElement>('[data-sub-open]');
   const sheet = document.querySelector<HTMLDialogElement>('[data-subsheet]');
@@ -17,10 +19,12 @@ export function initSubscribe() {
     sheet.showModal();
     // the same lock the menu uses: the film holds still and the swipe and arrow keys rest
     html.style.overflow = 'hidden';
+    overlay(true);
   });
   frame.addEventListener('load', () => sheet.classList.add('is-loaded'));
   sheet.addEventListener('close', () => {
     html.style.overflow = '';
+    overlay(false);
     open.focus({ preventScroll: true });
   });
   sheet.querySelector('[data-sub-close]')?.addEventListener('click', () => sheet.close());

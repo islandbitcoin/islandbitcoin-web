@@ -1,0 +1,13 @@
+{
+  "name": "Island Bitcoin",
+  "short_name": "Island Bitcoin",
+  "description": "The circular Bitcoin economy in the Caribbean",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#07061a",
+  "theme_color": "#07061a",
+  "icons": [
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

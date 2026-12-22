@@ -141,11 +141,13 @@ let calloutsOn = false;
 let film: Film | null = null;
 let heroReady = false;
 let current = '';
+let lastC = 0;
 
 function update() {
   ticking = false;
   const y = scrollY;
   const c = cFromScroll(y);
+  if (!resized()) lastC = c; // between a resize and its re-measure, c is wrong
   film?.setTarget(c);
   let active = chapters[0];
   for (const ch of chapters) {
@@ -163,7 +165,9 @@ function update() {
     }
   }
   if (active && active.id !== current) {
+    const arrived = current !== '';
     current = active.id;
+    if (arrived) keepAddress();
     body.dataset.chapter = current;
     stills.forEach((el) => el.classList.toggle('is-on', el.dataset.still === current));
     chapters.forEach((ch) => ch.link?.classList.toggle('is-active', ch.link === active.link));
@@ -189,16 +193,26 @@ addEventListener(
   { passive: true },
 );
 
+// Phones resize the viewport as the address bar slides; only re-measure on real changes.
+const resized = () => innerWidth !== lastWidth || Math.abs(innerHeight - lastHeight) > 160;
+
 let resizeTimer = 0;
+let resizeC = -1;
 addEventListener('resize', () => {
   clearTimeout(resizeTimer);
+  // Chapters are measured in screen heights, so a turned phone or a resized window moves every
+  // scene. Remember the film position and put the page back on it once the new sizes are in.
+  // The browser may have moved the scroll by now to suit itself, so this is the last frame's.
+  if (resizeC < 0) resizeC = lastC;
   resizeTimer = window.setTimeout(() => {
-    // Phones resize the viewport as the address bar slides; only re-measure on real changes.
-    if (innerWidth !== lastWidth || Math.abs(innerHeight - lastHeight) > 160) {
+    if (resized()) {
+      const c = resizeC;
       measure();
+      if (shot === null && c > 0 && c < anchors.length - 1) scrollTo({ top: scrollForC(c), behavior: 'instant' });
       film?.resize();
       update();
     }
+    resizeC = -1;
   }, 120);
 });
 
@@ -227,10 +241,37 @@ function revealWithoutFilm() {
 function webgl2() {
   try {
     const c = document.createElement('canvas');
-    return !!c.getContext('webgl2');
+    const gl = c.getContext('webgl2');
+    gl?.getExtension('WEBGL_lose_context')?.loseContext(); // browsers cap the contexts a page may hold
+    return !!gl;
   } catch {
     return false;
   }
+}
+
+// Nothing is drawn while the Chapters panel or the sign-up sheet covers the film.
+let covered = false;
+let lost = false;
+addEventListener('ib:overlay', (e) => {
+  covered = (e as CustomEvent<boolean>).detail;
+  if (!lost) film?.setPaused(covered);
+});
+
+// The address follows the scene, so a copied link opens on it (each chapter's --at in
+// index.html is where its scene sits).
+let addressTimer = 0;
+function keepAddress() {
+  if (shot !== null) return;
+  clearTimeout(addressTimer);
+  addressTimer = window.setTimeout(() => {
+    const hash = current === 'dawn' ? '' : `#${current}`;
+    if (hash === location.hash || (!hash && location.hash === '#dawn')) return;
+    try {
+      history.replaceState(history.state, '', location.pathname + location.search + hash);
+    } catch {
+      // Safari limits how often a page may do this. The next scene tries again.
+    }
+  }, 500);
 }
 
 async function loadFilm() {
@@ -250,6 +291,8 @@ async function loadFilm() {
       still: shot !== null ? { c: shot, time: Number(params.get('t') || 14), strikeAge: strikeParam !== null ? Number(strikeParam) : undefined } : null,
       onReady() {
         clearTimeout(safety);
+        // On a slow connection the stills may be up already: the film takes over from them.
+        html.classList.remove('no-film');
         html.classList.add('is-film', 'is-ready');
         window.setTimeout(() => {
           heroReady = true;
@@ -257,7 +300,15 @@ async function loadFilm() {
         }, skipIntro ? 0 : 2600);
       },
     });
-    canvas.addEventListener('webglcontextlost', () => html.classList.remove('is-film'));
+    // The graphics driver can take the canvas away (a sleeping laptop, a phone short of memory).
+    // The stills carry on from the same scene.
+    canvas.addEventListener('webglcontextlost', () => {
+      film?.setPaused(true);
+      lost = true;
+      html.classList.remove('is-film');
+      html.classList.add('no-film');
+    });
+    if (covered) film.setPaused(true);
     update();
   } catch (err) {
     console.error('[film]', err);

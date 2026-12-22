@@ -42,6 +42,8 @@ export interface FilmOptions {
 export interface Film {
   setTarget(c: number): void;
   resize(): void;
+  /** Stop drawing while something covers the film; the last frame stays on screen. */
+  setPaused(on: boolean): void;
   destroy(): void;
   /** Whether the move to film key k can run without building anything on the way. */
   readyFor(k: number): boolean;
@@ -698,10 +700,18 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     };
   }
 
+  let paused = false;
   function loop(now: number) {
     if (!running) return;
     raf = requestAnimationFrame(loop);
-    const dt = Math.min((now - last) / 1000, 0.1);
+    if (paused) {
+      last = now;
+      return;
+    }
+    // A frame's timestamp can be older than `last`, which is read off the clock when the film
+    // starts and when the tab comes back. Time never runs backwards here: a negative step took
+    // the exposure below zero, so a slow device opened on black.
+    const dt = Math.min(Math.max(0, now - last) / 1000, 0.1);
     last = now;
     if (!still) time += reduced ? dt * 0.35 : dt;
     frameCount++;
@@ -877,6 +887,9 @@ export async function startFilm(canvas: HTMLCanvasElement, opts: FilmOptions = {
     },
     setTarget(v: number) {
       target = v;
+    },
+    setPaused(on: boolean) {
+      paused = on;
     },
     resize() {
       resize();
